@@ -55,3 +55,6 @@ R3/R3.Core/obj
 *.psess
 *.vspx
 *.suo
+patches/
+tools/
+.gitignore.bak

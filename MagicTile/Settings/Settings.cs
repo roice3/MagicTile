@@ -40,7 +40,7 @@
 			ShowTextureTriangles = false;
 			EnableTextureMipmaps = true;
 			EnableAntialiasing = true;
-			ShowSystolicPants = true;
+			ShowSystolicPants = false;
 			ShowAsSkew = true;
 			XLevels = YLevels = ZLevels = 3;
 			ConstrainToHypersphere = true;
@@ -312,7 +312,7 @@
 			this.Gliding = 0.5;
 			this.EnableTextureMipmaps = true;
 			this.EnableAntialiasing = true;
-			this.ShowSystolicPants = true;
+			this.ShowSystolicPants = false;
 			this.ShowAsSkew = true;
 			this.XLevels = this.YLevels = this.ZLevels = 3;
 			this.ConstrainToHypersphere = true;

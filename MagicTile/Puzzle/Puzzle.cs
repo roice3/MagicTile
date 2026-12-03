@@ -1607,6 +1607,81 @@
 		}
 
 		/// <summary>
+		/// For systolic puzzles, find the systole closest to a location.
+		/// The pants with the closest center does not necessarily own the closest systole,
+		/// so we look at the systoles of all nearby pants.
+		///
+		/// Each systole lift borders pants on both of its sides, so the same twist can be reached from several pants
+		/// (with the twist direction reversed for pants on opposite sides). When the closest systole is shared,
+		/// we prefer pants on the same side of it as the location, then the closest pants center.
+		/// When the location is inside a pants hexagon, this matches the old behavior.
+		///
+		/// NOTE: The location should not be transformed by any mouse movements.
+		/// </summary>
+		internal TwistData ClosestSystole( Vector3D location, out int geodesicSeg )
+		{
+			geodesicSeg = -1;
+			TwistData nearest = ClosestTwistingCircles( location );
+			if( nearest == null || nearest.Pants == null )
+				return nearest;
+
+			// Bound the search.
+			// Every systole lift is covered by hexagon segments, so if a systole is at distance δ from the location,
+			// some pants bordering it has its center within δ + R (R the hexagon circumradius).
+			// The best systole is at most d0 + R away (d0 the distance to the nearest pants center), so d0 + 2R suffices.
+			Polygon hex = nearest.Pants.Hexagon;
+			double d0 = HyperbolicDistance( location, hex.Center );
+			double R = hex.Segments.Max( s => HyperbolicDistance( hex.Center, s.P1 ) );
+			NearTreeObject[] closeObjects;
+			if( !m_twistDataNearTree.FindCloseObjects( out closeObjects, location, d0 + 2 * R + 1e-6 ) )
+				closeObjects = new NearTreeObject[0];
+
+			TwistData best = null;
+			double bestDist = double.MaxValue;
+			bool bestSameSide = false;
+			double bestCenterDist = double.MaxValue;
+			IEnumerable<TwistData> candidates = closeObjects.Select( o => (TwistData)o.ID ).Concat( new TwistData[] { nearest } );
+			foreach( TwistData td in candidates )
+			{
+				if( td.Pants == null )
+					continue;
+
+				double centerDist = HyperbolicDistance( location, td.Pants.Hexagon.Center );
+				foreach( int seg in Pants.GeodesicSegs )
+				{
+					double d = td.Pants.DistanceToGeodesic( seg, location );
+					bool sameSide = td.Pants.OnHexagonSideOfGeodesic( seg, location );
+
+					bool better;
+					if( !Tolerance.Equal( d, bestDist ) )
+						better = d < bestDist;
+					else if( sameSide != bestSameSide )
+						better = sameSide;
+					else
+						better = centerDist < bestCenterDist;
+
+					if( better )
+					{
+						best = td;
+						geodesicSeg = seg;
+						bestDist = d;
+						bestSameSide = sameSide;
+						bestCenterDist = centerDist;
+					}
+				}
+			}
+
+			return best;
+		}
+
+		private static double HyperbolicDistance( Vector3D p1, Vector3D p2 )
+		{
+			Mobius m = new Mobius();
+			m.Isometry( Geometry.Hyperbolic, 0, -p1 );
+			return DonHatch.e2hNorm( m.Apply( p2 ).Abs() );
+		}
+
+		/// <summary>
 		/// Find the closest cell to a location.
 		/// NOTE: The location should not be transformed by any mouse movements.
 		/// </summary>

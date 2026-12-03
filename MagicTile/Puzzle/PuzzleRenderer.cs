@@ -506,6 +506,30 @@
 					GLUtils.DrawCircle( toDraw, c, t );
 				}
 			}
+
+			// For (non-earthquake) systolic puzzles, also draw the systole itself.
+			// The twist direction flips when the mouse crosses it, so it helps to see it.
+			if( m_puzzle.Config.Systolic && !m_puzzle.Config.Earthquake && m_closestGeodesicSeg != -1 )
+			{
+				foreach( TwistData twistData in m_closestTwistingCircles.IdentifiedTwistData.TwistDataForDrawing )
+				{
+					Segment seg = twistData.Pants.Hexagon.Segments[m_closestGeodesicSeg];
+					Circle geodesic = seg.Type == SegmentType.Line ? new Circle( seg.P1, seg.P2 ) : seg.Circle.Clone();
+					CircleNE toDraw = new CircleNE( geodesic, twistData.Pants.Hexagon.Center );
+
+					System.Func<Vector3D, Vector3D> t = null;
+					if( additionalTransform == null )
+					{
+						if( -1 == LOD( toDraw, stateCalcCell: false ) )
+							continue;
+						t = GrabModelTransform();
+					}
+					else
+						t = v => additionalTransform.Apply( v );
+
+					GLUtils.DrawHypercycle( toDraw, Color.White, t );
+				}
+			}
 		}
 		private TwistData m_closestTwistingCircles = null;
 
@@ -1933,18 +1957,25 @@
 				return ret;
 			}
 
-			m_closestTwistingCircles = m_puzzle.ClosestTwistingCircles( spaceCoordsNoMouseMotion.Value );
+			// Twisting is more subtle for systolic (including earthquake) puzzles.
+			// For non-earthquake systolic puzzles, we pick the visibly closest systole (from whichever pants owns it).
+			// Earthquakes move the pants themselves, so for those we keep choosing by the closest pants.
+			Vector3D mouse = spaceCoordsNoMouseMotion.Value;
+			int prevSeg = m_closestGeodesicSeg;
+			if( m_puzzle.Config.Systolic && !m_puzzle.Config.Earthquake )
+			{
+				m_closestTwistingCircles = m_puzzle.ClosestSystole( mouse, out m_closestGeodesicSeg );
+			}
+			else
+			{
+				m_closestTwistingCircles = m_puzzle.ClosestTwistingCircles( mouse );
+				if( m_puzzle.Config.Systolic && m_closestTwistingCircles != null )
+					m_closestGeodesicSeg = m_closestTwistingCircles.Pants.ClosestGeodesicSeg( mouse );
+			}
 			object newlyFound = (object)m_closestTwistingCircles;
 
-			// Twisting is more subtle for systolic (including earthquake) puzzles.
-			if( m_puzzle.Config.Systolic )
-			{
-				int prev = m_closestGeodesicSeg;
-				Vector3D mouse = spaceCoordsNoMouseMotion.Value;
-				m_closestGeodesicSeg = m_closestTwistingCircles.Pants.ClosestGeodesicSeg( mouse );
-				if( prev != m_closestGeodesicSeg )
-					return true;
-			}
+			if( m_puzzle.Config.Systolic && prevSeg != m_closestGeodesicSeg )
+				return true;
 
 			// Did we change?
 			if( newlyFound != previous )

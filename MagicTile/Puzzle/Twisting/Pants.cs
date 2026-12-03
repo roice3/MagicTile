@@ -177,6 +177,49 @@
 			return -1;
 		}
 
+		/// <summary>
+		/// The hexagon segments that lie on systoles (the pants cuffs).
+		/// </summary>
+		public static readonly int[] GeodesicSegs = new int[] { 1, 3, 5 };
+
+		/// <summary>
+		/// Returns sinh(d) * (1 - |p|^2), signed by which side of the geodesic p is on,
+		/// where d is the hyperbolic distance from p to the FULL geodesic containing hexagon segment 'seg'.
+		/// For a geodesic circle (center c, radius r), this is (|p-c|^2 - r^2) / r,
+		/// and for a geodesic through the origin, it is 2 * (signed Euclidean distance to the line).
+		/// </summary>
+		private double ScaledSignedDistToGeodesic( int seg, Vector3D p )
+		{
+			Segment s = Hexagon.Segments[seg];
+			if( s.Type == SegmentType.Line )
+			{
+				Vector3D v = s.P2 - s.P1;
+				Vector3D w = p - s.P1;
+				return 2 * ( v.X * w.Y - v.Y * w.X ) / v.Abs();
+			}
+
+			double r = s.Radius;
+			return ( ( p - s.Center ).MagSquared() - r * r ) / r;
+		}
+
+		/// <summary>
+		/// Hyperbolic distance from p to the full geodesic containing hexagon segment 'seg'.
+		/// </summary>
+		public double DistanceToGeodesic( int seg, Vector3D p )
+		{
+			double scaled = Math.Abs( ScaledSignedDistToGeodesic( seg, p ) );
+			return DonHatch.asinh( scaled / ( 1 - p.MagSquared() ) );
+		}
+
+		/// <summary>
+		/// Whether p is on the same side of the geodesic for 'seg' as the hexagon itself.
+		/// </summary>
+		public bool OnHexagonSideOfGeodesic( int seg, Vector3D p )
+		{
+			return Math.Sign( ScaledSignedDistToGeodesic( seg, p ) ) ==
+				Math.Sign( ScaledSignedDistToGeodesic( seg, Hexagon.Center ) );
+		}
+
 		private Mobius MobiusToCenter
 		{
 			get
