@@ -60,6 +60,32 @@
             <VertexCentered/>
          </SlicingCircles>
       </Puzzle>
+      <Geodesics/>
+      <Puzzle>
+         <SlicingCircles>
+            <Geodesics>
+               <Distance>0.25:0:0:0</Distance>
+            </Geodesics>
+            <Thickness>0.025</Thickness>
+         </SlicingCircles>
+      </Puzzle>
+      <Puzzle>
+         <SlicingCircles>
+            <Geodesics>
+               <Distance>0.5:0:0:0</Distance>
+            </Geodesics>
+            <Thickness>0.025</Thickness>
+         </SlicingCircles>
+      </Puzzle>
+      <Puzzle>
+         <SlicingCircles>
+            <Geodesics>
+               <Distance>0.25:0:0:0</Distance>
+               <Distance>0.5:0:0:0</Distance>
+            </Geodesics>
+            <Thickness>0.025</Thickness>
+         </SlicingCircles>
+      </Puzzle>
    </Specific>
    <TileShrink>0.96</TileShrink>
 </PuzzleConfigClass>
