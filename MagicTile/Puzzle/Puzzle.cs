@@ -577,6 +577,11 @@
 					yield return cNE;
 				}
 			}
+			else if( Config.Geodesic )
+			{
+				foreach( CircleNE cut in GeodesicSlicers( tiling, template, templateSlicers ) )
+					yield return cut;
+			}
 			else
 			{ 
 				foreach( TwistData twistData in templateSlicers )
@@ -638,6 +643,87 @@
 						yield return result;
 					}
 				}
+			}
+		}
+
+		/// <summary>
+		/// The cuts that slice the template tile for geodesic puzzles.
+		/// 
+		/// Wide strips can have cuts from geodesics that pass well away from the template, 
+		/// so we can't just use the geodesics of nearby tiles, like we do for other puzzles.
+		/// A lift of a geodesic whose cut at offset w reaches the template's circumcircle (radius ρ) is within w + ρ of the origin,
+		/// and it cuts a corner of some tile within half a step of that, so that tile's center is within w + 2ρ + step/2.
+		/// We take the geodesics of all those tiles, and keep the cuts that come within ρ of the origin.
+		/// </summary>
+		private IEnumerable<CircleNE> GeodesicSlicers( Tiling tiling, Tile template, IEnumerable<TwistData> templateSlicers )
+		{
+			TwistData[] geodesicTemplates = templateSlicers.Where( t => t.Geodesic ).ToArray();
+			if( geodesicTemplates.Length == 0 )
+				yield break;
+
+			double maxOffset = geodesicTemplates.Max( t => t.GeodesicOffsets.Max( o => Math.Abs( o ) ) );
+			double step = geodesicTemplates[0].Axis.Step;
+			double circumRadius = template.Boundary.Vertices.Max( v => DonHatch.e2hNorm( v.Abs() ) );
+			double cutoff = maxOffset + 2 * circumRadius + step / 2 + 1e-6;
+
+			List<Isometry> isometries = new List<Isometry>();
+			isometries.Add( new Isometry() );
+			foreach( Tile t in tiling.Tiles )
+			{
+				if( t.Center.Abs() >= 1 || DonHatch.e2hNorm( t.Center.Abs() ) > cutoff )
+					continue;
+
+				// See the note about mirrored tile isometries in Slicers.
+				Isometry isometry = new Isometry();
+				isometry.CalculateFromTwoPolygons( template, t.Boundary, this.Config.Geometry );
+				isometries.Add( isometry.Inverse() );
+			}
+
+			// NOTE: The standard comparer also compares CenterNE, which differs for the same cut coming from different lifts.
+			HashSet<Circle> complete = new HashSet<Circle>( new CurveComparer() );
+			foreach( TwistData twistData in geodesicTemplates )
+			foreach( CircleNE slicingCircle in twistData.Circles )
+			foreach( Isometry i in isometries )
+			{
+				GeodesicCut cut = ( (GeodesicCut)slicingCircle ).Clone();
+				cut.Transform( i );
+
+				// Does it come near the template?
+				if( Math.Abs( cut.SignedDistance( new Vector3D() ) ) > circumRadius + 1e-6 )
+					continue;
+
+				if( complete.Contains( cut ) )
+					continue;
+
+				complete.Add( cut );
+				yield return cut;
+			}
+		}
+
+		/// <summary>
+		/// Compares circles as curves (center and radius, or the line through two points).
+		/// </summary>
+		private class CurveComparer : IEqualityComparer<Circle>
+		{
+			public bool Equals( Circle c1, Circle c2 )
+			{
+				if( c1.IsLine != c2.IsLine )
+					return false;
+				if( c1.IsLine )
+				{
+					Vector3D d1 = c1.P2 - c1.P1, d2 = c2.P2 - c2.P1;
+					return
+						Tolerance.Zero( d1.Cross( d2 ).Abs() ) &&
+						Tolerance.Zero( d1.Cross( c2.P1 - c1.P1 ).Abs() );
+				}
+				return c1.Center == c2.Center && Tolerance.Equal( c1.Radius, c2.Radius );
+			}
+
+			public int GetHashCode( Circle c )
+			{
+				if( c.IsLine )
+					return 0;
+				return Math.Round( c.Radius, 5 ).GetHashCode();
 			}
 		}
 
