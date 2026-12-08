@@ -83,7 +83,9 @@
 					result += string.Format( CultureInfo.InvariantCulture, " S{0}", d.SaveToStringShort() );
 			if( this.SlicingCircles.GeodesicTwisting )
 				foreach( Distance d in this.SlicingCircles.Geodesics )
-					result += string.Format( CultureInfo.InvariantCulture, " G{0}", d.SaveToStringShort() );
+					result += string.Format( CultureInfo.InvariantCulture, " G{0}{1}",
+						this.SlicingCircles.GeodesicFamily == GeodesicFamily.Petrie ? string.Empty : this.SlicingCircles.GeodesicFamily.ToString(),
+						d.SaveToStringShort() );
 			return result;
 		}
 	}
