@@ -538,6 +538,7 @@
 				twistData.GeodesicOffsets = sorted;
 				twistData.Circles = sorted.Select( o => (CircleNE)new GeodesicCut( twistData.Axis, o ) ).ToArray();
 				twistData.NumSlices = sorted.Length - 1;
+				twistData.GeodesicMargin = 2 * segs.Max( seg => DonHatch.e2hNorm( seg.P1.Abs() ) );
 				twistData.GeodesicEdgeMidBack = ma;
 				twistData.GeodesicEdgeMidFront = mb;
 				result.Add( twistData );
@@ -809,6 +810,7 @@
 		/// Slice a polygon with a thickened geodesic cut.
 		/// The cut is the band between the hypercycles at offset +- thickness/2 from it, and is removed.
 		/// Because the cut knows its axis, we can tell which side of it each piece is on by signed distance.
+		/// (We average over the piece's vertices, since the centroid of a piece curving along a hypercycle can be on the other side of it.)
 		/// </summary>
 		private static void SlicePolygonWithGeodesicCut( Polygon slicee, GeodesicCut cut, double thickness, out List<Polygon> output )
 		{
@@ -821,12 +823,12 @@
 			List<Polygon> sliced;
 			Slicer.SlicePolygon( slicee.Clone(), left, out sliced );
 			foreach( Polygon piece in sliced )
-				if( axis.SignedDistance( piece.CentroidApprox ) > cut.Offset + half )
+				if( axis.SignedDistance( piece.Vertices ) > cut.Offset + half )
 					output.Add( piece );
 
 			Slicer.SlicePolygon( slicee.Clone(), right, out sliced );
 			foreach( Polygon piece in sliced )
-				if( axis.SignedDistance( piece.CentroidApprox ) < cut.Offset - half )
+				if( axis.SignedDistance( piece.Vertices ) < cut.Offset - half )
 					output.Add( piece );
 		}
 
@@ -1465,6 +1467,7 @@
 				transformedTwistData.Axis = untransformed.Axis.Transformed( isometry );
 				transformedTwistData.GeodesicOffsets = untransformed.GeodesicOffsets;
 				transformedTwistData.GeodesicLength = untransformed.GeodesicLength;
+				transformedTwistData.GeodesicMargin = untransformed.GeodesicMargin;
 				transformedTwistData.GeodesicEdgeMidBack = isometry.Apply( untransformed.GeodesicEdgeMidBack );
 				transformedTwistData.GeodesicEdgeMidFront = isometry.Apply( untransformed.GeodesicEdgeMidFront );
 

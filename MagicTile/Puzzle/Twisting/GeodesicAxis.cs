@@ -90,6 +90,24 @@
 		}
 
 		/// <summary>
+		/// The average signed distance of some points to the axis.
+		/// For a polygon lying between two curves at constant distance from the axis, the average over its vertices does too.
+		/// </summary>
+		public double SignedDistance( IEnumerable<Vector3D> points )
+		{
+			double sum = 0;
+			int count = 0;
+			foreach( Vector3D p in points )
+			{
+				if( Infinity.IsInfinite( p ) || p.Abs() >= 1 )
+					continue;
+				sum += SignedDistance( p );
+				count++;
+			}
+			return count == 0 ? 0 : sum / count;
+		}
+
+		/// <summary>
 		/// Whether this axis lies on the same full geodesic as another (in either orientation).
 		/// </summary>
 		public bool SameGeodesic( GeodesicAxis other )

@@ -147,6 +147,11 @@
 		public double GeodesicLength { get; set; }
 
 		/// <summary>
+		/// For geodesic twists, a distance no sticker extends from its center (we use the tile diameter).
+		/// </summary>
+		public double GeodesicMargin { get; set; }
+
+		/// <summary>
 		/// For geodesic twists, used while building: the midpoints of the two edges of the corner we cut
 		/// (the one our axis comes from, and the one it heads into, as originally oriented).
 		/// </summary>
@@ -464,7 +469,14 @@
 			if( Geodesic )
 			{
 				// Slices are the strips between consecutive cuts, ordered left to right.
+				// NOTE: We don't use the sticker center here. A long thin sticker curving along a hypercycle can have its
+				//		 (Euclidean) center outside of it. The sticker lies between two cuts, so the average signed distance
+				//		 of its vertices does too.
+				// The center is a cheap first check, since most stickers are well away from the strips.
 				double d = Axis.SignedDistance( sticker.Poly.Center );
+				if( d > GeodesicOffsets.First() + GeodesicMargin || d < GeodesicOffsets.Last() - GeodesicMargin )
+					return;
+				d = Axis.SignedDistance( sticker.Poly.Vertices );
 				for( int slice=0; slice<this.NumSlices; slice++ )
 				{
 					if( d < GeodesicOffsets[slice] && d > GeodesicOffsets[slice+1] )
