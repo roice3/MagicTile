@@ -225,6 +225,7 @@
 			EdgeCentered = new List<Distance>();
 			VertexCentered = new List<Distance>();
 			Systolic = new List<Distance>();
+			Geodesics = new List<Distance>();
 			Thickness = 0.01;
 		}
 
@@ -284,6 +285,20 @@
 			}
 		}
 
+		/// <summary>
+		/// The geodesic slicing widths.
+		/// </summary>
+		[DataMember( Name = "Geodesics" )]
+		private DistanceStringList GeodesicsPersist
+		{
+			get { return SaveList( Geodesics ); }
+			set
+			{
+				Geodesics = new List<Distance>();
+				LoadList( Geodesics, value );
+			}
+		}
+
 		// ZZZ - Way to use generic IPersistable type in the Persistence class?
 		private DistanceStringList SaveList( List<Distance> list )
 		{
@@ -324,6 +339,13 @@
 		/// The systolic slicing circles.
 		/// </summary>
 		public List<Distance> Systolic { get; set; }
+
+		/// <summary>
+		/// Distances of cuts from closed geodesics, for geodesic twisting.
+		/// Each distance d gives cuts at signed offsets +d and -d from the geodesic (one cut, along the geodesic, if d is zero).
+		/// The strips between consecutive cuts are the slices.
+		/// </summary>
+		public List<Distance> Geodesics { get; set; }
 
 		/// <summary>
 		/// The thickness of our slicing circles, in the respective geometry.
@@ -372,11 +394,21 @@
 			}
 		}
 
+		public bool GeodesicTwisting
+		{
+			get
+			{
+				return
+					this.Geodesics != null &&
+					this.Geodesics.Count > 0;
+			}
+		}
+
 		public bool FaceTwistingOnly
 		{
 			get
 			{
-				return FaceTwisting && !EdgeTwisting && !VertexTwisting && !SystolicTwisting;
+				return FaceTwisting && !EdgeTwisting && !VertexTwisting && !SystolicTwisting && !GeodesicTwisting;
 			}
 		}
 
@@ -384,7 +416,7 @@
 		{
 			get
 			{
-				return !FaceTwisting && EdgeTwisting && !VertexTwisting && !SystolicTwisting;
+				return !FaceTwisting && EdgeTwisting && !VertexTwisting && !SystolicTwisting && !GeodesicTwisting;
 			}
 		}
 
@@ -392,7 +424,7 @@
 		{
 			get
 			{
-				return !FaceTwisting && !EdgeTwisting && VertexTwisting && !SystolicTwisting;
+				return !FaceTwisting && !EdgeTwisting && VertexTwisting && !SystolicTwisting && !GeodesicTwisting;
 			}
 		}
 
@@ -400,7 +432,15 @@
 		{
 			get
 			{
-				return !FaceTwisting && !EdgeTwisting && !VertexTwisting && SystolicTwisting;
+				return !FaceTwisting && !EdgeTwisting && !VertexTwisting && SystolicTwisting && !GeodesicTwisting;
+			}
+		}
+
+		public bool GeodesicTwistingOnly
+		{
+			get
+			{
+				return !FaceTwisting && !EdgeTwisting && !VertexTwisting && !SystolicTwisting && GeodesicTwisting;
 			}
 		}
 
@@ -408,7 +448,7 @@
 		{
 			get
 			{
-				return FaceTwisting || EdgeTwisting || VertexTwisting || SystolicTwisting;
+				return FaceTwisting || EdgeTwisting || VertexTwisting || SystolicTwisting || GeodesicTwisting;
 			}
 		}
 	}
@@ -650,6 +690,11 @@
 		/// We need to special case these puzzles various places.
 		/// </summary>
 		public bool Systolic { get { return this.SlicingCircles.SystolicTwisting; } }
+
+		/// <summary>
+		/// Whether or not we are a geodesic puzzle (twisting strips along closed geodesics).
+		/// </summary>
+		public bool Geodesic { get { return this.SlicingCircles.GeodesicTwisting; } }
 
 		/// <summary>
 		/// Whether or not we are an "Earthquake" puzzle (based on systolic pants decomposition).

@@ -124,11 +124,26 @@
 				SingleTwist tClone = t.Clone();
 				tClone.IdentifiedTwistData = tdNew.IdentifiedTwistData;
 
-				// If the reverse state of our transformed twist
-				// has changed, we may need to reverse the new twist.
-				bool reverse = tdOriginal.Reverse ^ tdNew.Reverse;
-				if( reverse ^ viewReflected )	// NOTE: Very similar to code in Renderer.
-					tClone.ReverseTwist();
+				if( tdOriginal.Geodesic && tdNew.Geodesic )
+				{
+					// Geodesic twists are stored relative to the canonical orientation of their geodesic.
+					// If the transformed orientation disagrees with the new canonical one, translate the other way.
+					// A reflection keeps the direction of the axis but swaps its sides, which reverses the order of slices.
+					GeodesicAxis transformed = tdOriginal.Axis.Transformed( combined );
+					bool flipped = !transformed.SameOrientation( tdNew.Axis );
+					if( flipped )
+						tClone.ReverseTwist();
+					if( flipped ^ viewReflected )
+						tClone.SliceMask = TwistData.ReverseGeodesicSliceMask( tClone.SliceMask, tdNew.NumSlices );
+				}
+				else
+				{
+					// If the reverse state of our transformed twist
+					// has changed, we may need to reverse the new twist.
+					bool reverse = tdOriginal.Reverse ^ tdNew.Reverse;
+					if( reverse ^ viewReflected )	// NOTE: Very similar to code in Renderer.
+						tClone.ReverseTwist();
+				}
 
 				m.m_twists.Add( tClone );
 			}

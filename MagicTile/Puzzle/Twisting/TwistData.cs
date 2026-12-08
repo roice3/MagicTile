@@ -80,7 +80,8 @@
 	{
 		Face,
 		Edge,
-		Vertex
+		Vertex,
+		Geodesic
 	}
 
 	/// <summary>
@@ -118,6 +119,70 @@
 		/// null by default.
 		/// </summary>
 		public Pants Pants { get; set; }
+
+		/// <summary>
+		/// For a geodesic puzzle, the oriented axis we translate along.
+		/// The orientation is canonical for the surface geodesic (the same for all identified twist data),
+		/// so twists can be stored without reference to which side of the geodesic the user clicked on.
+		/// null by default.
+		/// </summary>
+		public GeodesicAxis Axis { get; set; }
+
+		/// <summary>
+		/// Easy check for geodesic mode.
+		/// </summary>
+		public bool Geodesic { get { return Axis != null; } }
+
+		/// <summary>
+		/// For geodesic twists, the signed offsets of our cuts from the axis (positive is left),
+		/// sorted from left to right. The Circles array holds the matching cuts, in the same order.
+		/// Slice k (1-based) is the strip between cuts k-1 and k (0-based).
+		/// </summary>
+		public double[] GeodesicOffsets { get; set; }
+
+		/// <summary>
+		/// For geodesic twists, the length of the closed geodesic on the surface.
+		/// A full "rotation" of 2*pi translates by this length.
+		/// </summary>
+		public double GeodesicLength { get; set; }
+
+		/// <summary>
+		/// For geodesic twists, used while building: the midpoints of the two edges of the corner we cut
+		/// (the one our axis comes from, and the one it heads into, as originally oriented).
+		/// </summary>
+		public Vector3D GeodesicEdgeMidBack { get; set; }
+		public Vector3D GeodesicEdgeMidFront { get; set; }
+
+		/// <summary>
+		/// For geodesic twists, used while building: the index of the logical face corner we cut.
+		/// </summary>
+		public int GeodesicCornerId { get; set; } = -1;
+
+		/// <summary>
+		/// Reverse the orientation of our geodesic axis.
+		/// This reverses the order of slices as well.
+		/// </summary>
+		public void FlipGeodesic()
+		{
+			Axis = Axis.Flipped();
+			GeodesicOffsets = GeodesicOffsets.Reverse().Select( o => -o ).ToArray();
+			Circles = Circles.Reverse().ToArray();
+		}
+
+		/// <summary>
+		/// Maps a slicemask between the two sides of a geodesic (slice i becomes slice n+1-i).
+		/// </summary>
+		public static int ReverseGeodesicSliceMask( int mask, int numSlices )
+		{
+			int result = 0;
+			foreach( int slice in SliceMask.MaskToSlices( mask ) )
+			{
+				if( slice < 1 || slice > numSlices )
+					continue;
+				result |= SliceMask.SliceToMask( numSlices + 1 - slice );
+			}
+			return result;
+		}
 
 		/// <summary>
 		/// Easy check for systolic mode.
@@ -160,6 +225,20 @@
 			// For earthquake puzzles, return all 3 circles for now.
 			if( Earthquake )
 				return Circles;
+
+			// For geodesic puzzles, return the cuts bounding the selected strips.
+			if( Geodesic )
+			{
+				List<int> cutIndices = new List<int>();
+				foreach( int slice in SliceMask.MaskToSlices( mask ) )
+				{
+					if( slice < 1 || slice > NumSlices )
+						continue;
+					cutIndices.Add( slice - 1 );
+					cutIndices.Add( slice );
+				}
+				return cutIndices.Distinct().OrderBy( i => i ).Select( i => Circles[i] ).ToArray();
+			}
 
 			// For systolic puzzles, return the relevant slice.
 			// NOTE: I did consider all 3 edges of the pants twisting every time too.
@@ -298,6 +377,9 @@
 				return false;
 			}
 
+			if( Geodesic )
+				return GeodesicWillAffectCell( cell );
+
 			foreach( CircleNE circleNE in this.Circles )
 			{
 				bool inside = sphericalPuzzle ?
@@ -306,6 +388,41 @@
 
 				if( inside ||
 					circleNE.Intersects( cell.Boundary ) )
+					return true;
+			}
+
+			return false;
+		}
+
+		/// <summary>
+		/// Whether any part of a cell is within our outermost cuts.
+		/// This only needs to be conservative (it is fine to say yes to a few extra cells).
+		/// </summary>
+		private bool GeodesicWillAffectCell( Cell cell )
+		{
+			double max = GeodesicOffsets.First();
+			double min = GeodesicOffsets.Last();
+			double slop = 0.05;
+
+			bool anyLeft = false, anyRight = false;
+			System.Func<Vector3D, bool> check = v =>
+			{
+				double d = Axis.SignedDistance( v );
+				if( d <= max + slop && d >= min - slop )
+					return true;
+				if( d > max )
+					anyLeft = true;
+				else
+					anyRight = true;
+				return anyLeft && anyRight;		// We straddle the whole band.
+			};
+
+			if( check( cell.Center ) )
+				return true;
+			foreach( Segment seg in cell.Boundary.Segments )
+			foreach( Vector3D v in seg.Subdivide( 8 ) )
+			{
+				if( check( v ) )
 					return true;
 			}
 
@@ -341,6 +458,21 @@
 				Vector3D cen = sticker.Poly.Center;
 				if( Pants.IsPointInsideOptimized( cen ) )
 					AffectedStickers[0].Add( sticker );
+				return;
+			}
+
+			if( Geodesic )
+			{
+				// Slices are the strips between consecutive cuts, ordered left to right.
+				double d = Axis.SignedDistance( sticker.Poly.Center );
+				for( int slice=0; slice<this.NumSlices; slice++ )
+				{
+					if( d < GeodesicOffsets[slice] && d > GeodesicOffsets[slice+1] )
+					{
+						AffectedStickers[slice].Add( sticker );
+						return;
+					}
+				}
 				return;
 			}
 
@@ -395,7 +527,14 @@
 			Geometry g = config.Geometry;
 
 			Mobius mobius = new Mobius();
-			if( config.Systolic )
+			if( Geodesic )
+			{
+				// In the annulus picture, a rotation by an angle is a translation by that fraction of the geodesic length.
+				// Positive rotations translate forward along the axis (CCW as seen from the left side).
+				double dist = rotation / ( 2 * System.Math.PI ) * GeodesicLength;
+				mobius = Axis.Translation( dist );
+			}
+			else if( config.Systolic )
 			{
 				int hexSeg = useSystolicTwistData ?
 					SliceMask.MaskToDirSeg( twist.SliceMaskSystolic ) :

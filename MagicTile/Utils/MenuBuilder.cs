@@ -229,8 +229,8 @@
 			level++;
 
 			PuzzleConfig[] tilings;
-			PuzzleConfig[] face, edge, vertex, mixed, systolic, toggles;
-			puzzleConfigClass.GetPuzzles( out tilings, out face, out edge, out vertex, out mixed, out systolic, out toggles );
+			PuzzleConfig[] face, edge, vertex, mixed, systolic, geodesic, toggles;
+			puzzleConfigClass.GetPuzzles( out tilings, out face, out edge, out vertex, out mixed, out systolic, out geodesic, out toggles );
 
 			AddPuzzle( tilings[0], parentTreeNode, parentMenuItem, isTiling: true );
 			AddPuzzle( tilings[1], parentTreeNode, parentMenuItem, isTiling: true );
@@ -284,6 +284,20 @@
 				AddGroup( swWiki, level, "Systolic", parentTreeNode, parentMenuItem, out groupNode, out groupMenuItem );
 				StartTable( swWiki );
 				foreach( PuzzleConfig config in systolic )
+				{
+					if( swList != null )
+						swList.WriteLine( config.DisplayName );
+					AddPuzzle( config, groupNode, groupMenuItem, isTiling: false );
+					WriteTableEntry( swWiki, config.MenuName );
+				}
+				EndTable( swWiki );
+			}
+
+			if( geodesic.Length > 0 )
+			{
+				AddGroup( swWiki, level, "Geodesics", parentTreeNode, parentMenuItem, out groupNode, out groupMenuItem );
+				StartTable( swWiki );
+				foreach( PuzzleConfig config in geodesic )
 				{
 					if( swList != null )
 						swList.WriteLine( config.DisplayName );
