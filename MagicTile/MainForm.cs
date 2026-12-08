@@ -823,9 +823,9 @@
 
 		private void menuMouseCommands_Click( object sender, EventArgs e )
 		{
-			m_commandsWindow.Show();
+            Commands commandsWindow = new Commands();
+            commandsWindow.Show();
 		}
-		Commands m_commandsWindow = new Commands();
 
 		private void menuAbout_Click( object sender, EventArgs e )
 		{
