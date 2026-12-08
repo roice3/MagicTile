@@ -108,6 +108,19 @@
 		}
 
 		/// <summary>
+		/// If p is on the axis (and not too close to the disk boundary), its signed position along the axis from the center.
+		/// Otherwise null.
+		/// </summary>
+		public double? AlongPosition( Vector3D p )
+		{
+			if( p.Abs() > 0.999 || !Tolerance.Zero( SignedDistance( p ), 1e-6 ) )
+				return null;
+			Vector3D x = m_toFrame.Apply( p );
+			double s = DonHatch.e2hNorm( x.Abs() );
+			return x.Dot( m_dir ) < 0 ? -s : s;
+		}
+
+		/// <summary>
 		/// Whether this axis lies on the same full geodesic as another (in either orientation).
 		/// </summary>
 		public bool SameGeodesic( GeodesicAxis other )

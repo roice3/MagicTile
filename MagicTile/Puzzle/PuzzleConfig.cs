@@ -214,6 +214,29 @@
 	}
 
 	/// <summary>
+	/// The families of closed geodesics we can twist along.
+	/// </summary>
+	public enum GeodesicFamily
+	{
+		/// <summary>
+		/// Curves joining midpoints of consecutive edges of Petrie polygons (cutting one corner of each face, alternating sides).
+		/// These are glide-reflection axes of the tiling, and are the same curves for a tiling and its dual.
+		/// </summary>
+		Petrie,
+
+		/// <summary>
+		/// Mirror lines of the tiling, named by the side of the characteristic triangle they contain (as in Distance).
+		/// P: half-edges (lines along edges). Q: face center to edge midpoint. R: face center to vertex.
+		/// Lines through a corner of the triangle with an odd angle continue along the other side there,
+		/// so P and R lines are the same if q is odd, and Q and R lines are the same if p is odd.
+		/// Mirror lines are also shared by a tiling and its dual, with P and Q swapped.
+		/// </summary>
+		P,
+		Q,
+		R
+	}
+
+	/// <summary>
 	/// Class to hold information to configure slicing circles.
 	/// </summary>
 	[DataContract( Namespace = "" )]
@@ -286,6 +309,21 @@
 		}
 
 		/// <summary>
+		/// Which closed geodesics geodesic puzzles twist along. Petrie (the default) if not specified.
+		/// </summary>
+		[DataMember( Name = "GeodesicFamily", EmitDefaultValue = false )]
+		private string GeodesicFamilyPersist
+		{
+			get { return GeodesicFamily == GeodesicFamily.Petrie ? null : GeodesicFamily.ToString(); }
+			set
+			{
+				GeodesicFamily family;
+				GeodesicFamily = !string.IsNullOrEmpty( value ) && System.Enum.TryParse( value.Trim(), out family ) ?
+					family : GeodesicFamily.Petrie;
+			}
+		}
+
+		/// <summary>
 		/// The geodesic slicing widths.
 		/// </summary>
 		[DataMember( Name = "Geodesics" )]
@@ -346,6 +384,11 @@
 		/// The strips between consecutive cuts are the slices.
 		/// </summary>
 		public List<Distance> Geodesics { get; set; }
+
+		/// <summary>
+		/// Which closed geodesics geodesic puzzles twist along.
+		/// </summary>
+		public GeodesicFamily GeodesicFamily { get; set; }
 
 		/// <summary>
 		/// The thickness of our slicing circles, in the respective geometry.

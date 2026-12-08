@@ -241,6 +241,7 @@
 
 			StatusOrCancel( callback, "marking cells for state calcs..." );
 			TwistData[] templateTwistDataArray = TemplateTwistData( template ).ToArray();
+			SetupGeodesicTranslations( tiling, template, templateTwistDataArray );
 			MarkCellsForStateCalcs( tiling, completed, templateTwistDataArray, topology );
 
 			// Slice up the template tile.
@@ -475,9 +476,254 @@
 			}
 
 			if( this.Config.Geodesic )
-				result.AddRange( TemplateGeodesicTwistData( template ) );
+			{
+				if( this.Config.SlicingCircles.GeodesicFamily == GeodesicFamily.Petrie )
+					result.AddRange( TemplateGeodesicTwistData( template ) );
+				else
+					result.AddRange( TemplateMirrorTwistData( template ) );
+			}
 
 			return result;
+		}
+
+		/// <summary>
+		/// The cut offsets for geodesic puzzles, sorted from left to right.
+		/// </summary>
+		private double[] GeodesicCutOffsets()
+		{
+			// The cut offsets, from left to right.
+			// Each distance d gives cuts at hyperbolic distance d on both sides of the geodesic.
+			// NOTE: This closely matches the older systolic puzzles. Their S-distance was used as a full width, but the offsetting
+			//		 treated the half width as a Euclidean displacement in the disk, so the effective hyperbolic offset was 2*atanh(d/2), which is very nearly d.
+			List<double> offsets = new List<double>();
+			foreach( Distance d in this.Config.SlicingCircles.Geodesics )
+			{
+				double offset = d.Dist( this.Config.P, this.Config.Q );
+				offsets.Add( offset );
+				offsets.Add( -offset );
+			}
+			return offsets.Distinct( new DoubleEqualityComparer() ).OrderByDescending( o => o ).ToArray();
+
+		}
+
+		/// <summary>
+		/// Template twist data for mirror-line geodesic puzzles.
+		///
+		/// Every mirror line of the tiling is made of sides of characteristic triangles (the triangles with angles pi/p, pi/q and pi/2,
+		/// with corners at a face center, a vertex and an edge midpoint). Each side lies on exactly one mirror line,
+		/// so we make one twist data per side of the template tile's triangles, centered at the side's midpoint.
+		/// We include all the kinds of sides that lie on the chosen kind of mirror line (see GeodesicFamily).
+		///
+		/// A mirror line that cuts through a tile's interior is one of its symmetry axes, so it passes through the face center.
+		/// The only other mirror lines touching a tile run along its edges. Both are covered by the tile's own triangles.
+		///
+		/// The orientations here (away from the face center or vertex) are consistent for all copies of a side.
+		/// A canonical orientation for each surface geodesic is chosen when we set up the full puzzle.
+		/// </summary>
+		private IEnumerable<TwistData> TemplateMirrorTwistData( Tile template )
+		{
+			List<TwistData> result = new List<TwistData>();
+			double[] sorted = GeodesicCutOffsets();
+			if( sorted.Length < 2 )
+				return result;
+
+			// Which kinds of sides lie on these mirror lines?
+			// Sides meeting at a corner with an odd angle (pi/m, m odd) are on the same mirror line.
+			HashSet<GeodesicFamily> types = new HashSet<GeodesicFamily>();
+			types.Add( this.Config.SlicingCircles.GeodesicFamily );
+			for( int i = 0; i < 2; i++ )
+			{
+				if( this.Config.P % 2 == 1 && ( types.Contains( GeodesicFamily.Q ) || types.Contains( GeodesicFamily.R ) ) )
+				{
+					types.Add( GeodesicFamily.Q );
+					types.Add( GeodesicFamily.R );
+				}
+				if( this.Config.Q % 2 == 1 && ( types.Contains( GeodesicFamily.P ) || types.Contains( GeodesicFamily.R ) ) )
+				{
+					types.Add( GeodesicFamily.P );
+					types.Add( GeodesicFamily.R );
+				}
+			}
+
+			List<Segment> segs = template.Boundary.Segments;
+			double margin = 2 * segs.Max( seg => DonHatch.e2hNorm( seg.P1.Abs() ) );
+			Vector3D origin = new Vector3D();
+
+			// NOTE: The template is centered at the origin, so segment midpoints are hyperbolic midpoints.
+			List<TwistData> sides = new List<TwistData>();
+			foreach( Segment seg in segs )
+			{
+				if( types.Contains( GeodesicFamily.Q ) )
+				{
+					TwistData q = MirrorSide( GeodesicFamily.Q, origin, seg.Midpoint, edgeMid: seg.Midpoint, vertex: seg.P1 );
+					q.GeodesicKeyEdgeEnd = seg.P2;
+					sides.Add( q );
+				}
+				if( types.Contains( GeodesicFamily.R ) )
+				{
+					// The vertex at the start of this segment, between the previous segment and this one.
+					Segment prev = segs[( segs.IndexOf( seg ) + segs.Count - 1 ) % segs.Count];
+					TwistData r = MirrorSide( GeodesicFamily.R, origin, seg.P1, edgeMid: seg.Midpoint, vertex: seg.P1 );
+					r.GeodesicKeyEdgeMid2 = prev.Midpoint;
+					sides.Add( r );
+				}
+				if( types.Contains( GeodesicFamily.P ) )
+				{
+					sides.Add( MirrorSide( GeodesicFamily.P, seg.P1, seg.Midpoint, edgeMid: seg.Midpoint, vertex: seg.P1 ) );
+					sides.Add( MirrorSide( GeodesicFamily.P, seg.P2, seg.Midpoint, edgeMid: seg.Midpoint, vertex: seg.P2 ) );
+				}
+			}
+
+			double spacing = sides.Max( t => t.GeodesicSideLength );
+			foreach( TwistData twistData in sides )
+			{
+				twistData.GeodesicOffsets = sorted;
+				twistData.Circles = sorted.Select( o => (CircleNE)new GeodesicCut( twistData.Axis, o ) ).ToArray();
+				twistData.NumSlices = sorted.Length - 1;
+				twistData.GeodesicMargin = margin;
+				twistData.GeodesicSpacing = spacing;
+				result.Add( twistData );
+			}
+
+			return result;
+		}
+
+		/// <summary>
+		/// Twist data for one side of a characteristic triangle, oriented from 'start' to 'end'.
+		/// </summary>
+		private static TwistData MirrorSide( GeodesicFamily type, Vector3D start, Vector3D end, Vector3D? edgeMid, Vector3D? vertex )
+		{
+			Mobius toFrame = new Mobius();
+			toFrame.Isometry( Geometry.Hyperbolic, 0, -start );
+			Mobius fromFrame = toFrame.Inverse();
+			Vector3D dir = toFrame.Apply( end );
+			double length = DonHatch.e2hNorm( dir.Abs() );
+			dir.Normalize();
+			Vector3D center = fromFrame.Apply( dir * DonHatch.h2eNorm( length / 2 ) );
+
+			TwistData twistData = new TwistData();
+			twistData.TwistType = ElementType.Geodesic;
+			twistData.Center = center;
+			twistData.Order = 1;	// Set properly once we know how long the closed geodesics are.
+			twistData.Axis = new GeodesicAxis( center, end );
+			twistData.GeodesicSideType = type;
+			twistData.GeodesicSideLength = length;
+			twistData.GeodesicKeyEdgeMid = edgeMid;
+			twistData.GeodesicKeyVertex = vertex;
+			return twistData;
+		}
+
+		/// <summary>
+		/// For mirror geodesics, find the shortest translation along a geodesic that is a symmetry of the tiling.
+		/// (For Petrie geodesics, we already know it.)
+		///
+		/// Such a translation takes the face centers and vertices on the geodesic to others of the same kind, so we try those distances in order,
+		/// and take the first that maps the template tile to a tile (center to a center, and a vertex to a vertex).
+		/// Since translations preserve orientation, that is enough to make it a symmetry.
+		/// </summary>
+		private void SetupGeodesicTranslations( Tiling tiling, Tile template, TwistData[] templateTwistDataArray )
+		{
+			if( !this.Config.Geodesic || this.Config.SlicingCircles.GeodesicFamily == GeodesicFamily.Petrie )
+				return;
+
+			TwistData[] geodesic = templateTwistDataArray.Where( t => t.Geodesic ).ToArray();
+			if( geodesic.Length == 0 )
+				return;
+
+			// All mirror lines of one kind are equivalent under the symmetry group, so one suffices.
+			GeodesicAxis axis = geodesic[0].Axis;
+
+			PointLookup centers = new PointLookup(), vertices = new PointLookup();
+			foreach( Tile tile in tiling.Tiles )
+			{
+				centers.Add( tile.Center );
+				foreach( Segment seg in tile.Boundary.Segments )
+					vertices.Add( seg.P1 );
+			}
+
+			// Positions along the axis of centers and vertices on it.
+			List<double> centerPositions = new List<double>(), vertexPositions = new List<double>();
+			foreach( Tile tile in tiling.Tiles )
+			{
+				double? s = axis.AlongPosition( tile.Center );
+				if( s.HasValue )
+					centerPositions.Add( s.Value );
+				foreach( Segment seg in tile.Boundary.Segments )
+				{
+					s = axis.AlongPosition( seg.P1 );
+					if( s.HasValue )
+						vertexPositions.Add( s.Value );
+				}
+			}
+
+			List<double> candidates = new List<double>();
+			foreach( List<double> positions in new List<double>[] { centerPositions, vertexPositions } )
+			foreach( double s1 in positions )
+			foreach( double s2 in positions )
+			{
+				if( s2 - s1 > 1e-6 )
+					candidates.Add( s2 - s1 );
+			}
+
+			Vector3D vertex0 = template.Boundary.Segments[0].P1;
+			double translation = 0;
+			foreach( double t in candidates.Distinct( new DoubleEqualityComparer() ).OrderBy( t => t ) )
+			{
+				Mobius m = axis.Translation( t );
+				if( centers.Contains( m.Apply( template.Center ) ) && vertices.Contains( m.Apply( vertex0 ) ) )
+				{
+					translation = t;
+					break;
+				}
+			}
+
+			Debug.Assert( translation > 0 );
+			foreach( TwistData td in geodesic )
+				td.GeodesicTranslation = translation;
+		}
+
+		/// <summary>
+		/// A set of points in the disk, with lookups to a small Euclidean tolerance.
+		/// Points very close to the boundary are ignored.
+		/// </summary>
+		private class PointLookup
+		{
+			public const double MaxRadius = 0.999;
+			private const double m_cellSize = 1e-4;
+			private const double m_tolerance = 1e-6;
+			private Dictionary<long, List<Vector3D>> m_buckets = new Dictionary<long, List<Vector3D>>();
+
+			private static long Index( double c ) { return (long)Math.Floor( c / m_cellSize ); }
+			private static long Key( long i, long j ) { return i * 1000003 + j; }
+
+			public void Add( Vector3D p )
+			{
+				if( p.Abs() > MaxRadius )
+					return;
+				long key = Key( Index( p.X ), Index( p.Y ) );
+				List<Vector3D> list;
+				if( !m_buckets.TryGetValue( key, out list ) )
+				{
+					list = new List<Vector3D>();
+					m_buckets[key] = list;
+				}
+				list.Add( p );
+			}
+
+			public bool Contains( Vector3D p )
+			{
+				if( p.Abs() > MaxRadius )
+					return false;
+				long i0 = Index( p.X ), j0 = Index( p.Y );
+				for( long i = i0 - 1; i <= i0 + 1; i++ )
+				for( long j = j0 - 1; j <= j0 + 1; j++ )
+				{
+					List<Vector3D> list;
+					if( m_buckets.TryGetValue( Key( i, j ), out list ) && list.Any( v => v.Compare( p, m_tolerance ) ) )
+						return true;
+				}
+				return false;
+			}
 		}
 
 		/// <summary>
@@ -494,18 +740,7 @@
 		{
 			List<TwistData> result = new List<TwistData>();
 
-			// The cut offsets, from left to right.
-			// Each distance d gives cuts at hyperbolic distance d on both sides of the geodesic.
-			// NOTE: This closely matches the older systolic puzzles. Their S-distance was used as a full width, but the offsetting
-			//		 treated the half width as a Euclidean displacement in the disk, so the effective hyperbolic offset was 2*atanh(d/2), which is very nearly d.
-			List<double> offsets = new List<double>();
-			foreach( Distance d in this.Config.SlicingCircles.Geodesics )
-			{
-				double offset = d.Dist( this.Config.P, this.Config.Q );
-				offsets.Add( offset );
-				offsets.Add( -offset );
-			}
-			double[] sorted = offsets.Distinct( new DoubleEqualityComparer() ).OrderByDescending( o => o ).ToArray();
+			double[] sorted = GeodesicCutOffsets();
 			if( sorted.Length < 2 )
 				return result;
 
@@ -539,6 +774,9 @@
 				twistData.Circles = sorted.Select( o => (CircleNE)new GeodesicCut( twistData.Axis, o ) ).ToArray();
 				twistData.NumSlices = sorted.Length - 1;
 				twistData.GeodesicMargin = 2 * segs.Max( seg => DonHatch.e2hNorm( seg.P1.Abs() ) );
+				twistData.GeodesicSpacing = step;
+				twistData.GeodesicSideLength = step;
+				twistData.GeodesicTranslation = 2 * step;	// The glide reflection squared.
 				twistData.GeodesicEdgeMidBack = ma;
 				twistData.GeodesicEdgeMidFront = mb;
 				result.Add( twistData );
@@ -663,7 +901,7 @@
 				yield break;
 
 			double maxOffset = geodesicTemplates.Max( t => t.GeodesicOffsets.Max( o => Math.Abs( o ) ) );
-			double step = geodesicTemplates[0].Axis.Step;
+			double step = geodesicTemplates.Max( t => t.GeodesicSpacing );
 			double circumRadius = template.Boundary.Vertices.Max( v => DonHatch.e2hNorm( v.Abs() ) );
 			double cutoff = maxOffset + 2 * circumRadius + step / 2 + 1e-6;
 
@@ -1468,6 +1706,18 @@
 				transformedTwistData.GeodesicOffsets = untransformed.GeodesicOffsets;
 				transformedTwistData.GeodesicLength = untransformed.GeodesicLength;
 				transformedTwistData.GeodesicMargin = untransformed.GeodesicMargin;
+				transformedTwistData.GeodesicSpacing = untransformed.GeodesicSpacing;
+				transformedTwistData.GeodesicTranslation = untransformed.GeodesicTranslation;
+				transformedTwistData.GeodesicSideType = untransformed.GeodesicSideType;
+				transformedTwistData.GeodesicSideLength = untransformed.GeodesicSideLength;
+				if( untransformed.GeodesicKeyEdgeMid.HasValue )
+					transformedTwistData.GeodesicKeyEdgeMid = isometry.Apply( untransformed.GeodesicKeyEdgeMid.Value );
+				if( untransformed.GeodesicKeyVertex.HasValue )
+					transformedTwistData.GeodesicKeyVertex = isometry.Apply( untransformed.GeodesicKeyVertex.Value );
+				if( untransformed.GeodesicKeyEdgeMid2.HasValue )
+					transformedTwistData.GeodesicKeyEdgeMid2 = isometry.Apply( untransformed.GeodesicKeyEdgeMid2.Value );
+				if( untransformed.GeodesicKeyEdgeEnd.HasValue )
+					transformedTwistData.GeodesicKeyEdgeEnd = isometry.Apply( untransformed.GeodesicKeyEdgeEnd.Value );
 				transformedTwistData.GeodesicEdgeMidBack = isometry.Apply( untransformed.GeodesicEdgeMidBack );
 				transformedTwistData.GeodesicEdgeMidFront = isometry.Apply( untransformed.GeodesicEdgeMidFront );
 
@@ -1568,7 +1818,12 @@
 		/// </summary>
 		private void SetupTwistDataForFullPuzzle_Geodesic( TopologyAnalyzer topology, TwistData[] templateTwistDataArray, Dictionary<Vector3D, TwistData> twistDataMap )
 		{
-			Dictionary<System.Tuple<int, int, int>, int> cornerIds = new Dictionary<System.Tuple<int, int, int>, int>();
+			// For Petrie geodesics, each twist data is at a face corner (cut by the geodesic).
+			// For mirror geodesics, each is on a side of a characteristic triangle.
+			// We call both "corners" below, and identify them logically.
+			bool petrie = this.Config.SlicingCircles.GeodesicFamily == GeodesicFamily.Petrie;
+			Dictionary<System.Tuple<int, int, int, int>, int> cornerIds = new Dictionary<System.Tuple<int, int, int, int>, int>();
+			List<double> cornerLengths = new List<double>();
 			List<TwistData> all = new List<TwistData>();
 			HashSet<TwistData> forStateCalcs = new HashSet<TwistData>();
 
@@ -1592,8 +1847,13 @@
 						continue;
 
 					TwistData td = TransformedTwistDataForIsometry( cell.IsometryInverse, template, reverse: false );
-					if( !SetupGeodesicCorner( td, cell, topology, cornerIds ) )
+					bool ok = petrie ?
+						SetupGeodesicCorner( td, cell, topology, cornerIds ) :
+						SetupMirrorSide( td, cell, topology, cornerIds );
+					if( !ok )
 						continue;
+					while( cornerLengths.Count < cornerIds.Count )
+						cornerLengths.Add( petrie ? td.Axis.Step : td.GeodesicSideLength );
 
 					twistDataMap[centerSafe] = td;
 					all.Add( td );
@@ -1622,14 +1882,17 @@
 			// NOTE: This used to be a hyperbolic NearTree, but that was the slowest part of setting up twisting.
 			GeodesicCenterLookup centers = new GeodesicCenterLookup( all );
 
+			// The lengths of the different kinds of triangle sides that make up mirror geodesics.
+			double[] sideLengths = templateTwistDataArray.Where( t => t.Geodesic ).Select( t => t.GeodesicSideLength ).Distinct( new DoubleEqualityComparer() ).ToArray();
+
 			// Link each corner to its neighbors along the geodesic, in both directions.
 			// (We need both, since neighboring corners might each be oriented toward the other.)
 			bool consistent = true;
 			foreach( TwistData td in all )
-			foreach( Vector3D neighborCenter in new Vector3D[] { td.Axis.Forward, td.Axis.PointAt( -td.Axis.Step, 0 ) } )
+			foreach( Vector3D neighborCenter in GeodesicNeighborCenters( td, petrie, sideLengths ) )
 			{
 				TwistData neighbor = FindGeodesicTwistData( centers, neighborCenter );
-				if( neighbor == null )
+				if( neighbor == null || !neighbor.Axis.SameGeodesic( td.Axis ) )
 					continue;
 
 				bool flipped = !td.Axis.SameOrientation( neighbor.Axis );
@@ -1656,6 +1919,7 @@
 			// Make a collection for each surface geodesic, in a stable order.
 			Dictionary<int, IdentifiedTwistData> collections = new Dictionary<int, IdentifiedTwistData>();
 			Dictionary<int, int> cornersPerGeodesic = new Dictionary<int, int>();
+			Dictionary<int, double> lengthPerGeodesic = new Dictionary<int, double>();
 			for( int c = 0; c < numCorners; c++ )
 			{
 				int root = find( c );
@@ -1663,11 +1927,19 @@
 				{
 					collections[root] = new IdentifiedTwistData();
 					cornersPerGeodesic[root] = 0;
+					lengthPerGeodesic[root] = 0;
 				}
 				cornersPerGeodesic[root]++;
+				lengthPerGeodesic[root] += cornerLengths[c];
 			}
 
-			double step = templateTwistDataArray.First( t => t.Geodesic ).Axis.Step;
+			double translation = templateTwistDataArray.First( t => t.Geodesic ).GeodesicTranslation;
+			if( translation <= 0 )
+			{
+				// We couldn't find a translation symmetry along the geodesics (within the tiling we generated).
+				Debug.Assert( false );
+				return;
+			}
 			foreach( TwistData td in all )
 			{
 				int c = td.GeodesicCornerId;
@@ -1675,12 +1947,15 @@
 				if( orientation[c] )
 					td.FlipGeodesic();
 
-				// The twist is the glide-reflection squared, i.e. a translation by two steps.
-				// If the closed geodesic has r steps, that is an order r/2 twist.
-				int r = cornersPerGeodesic[root];
-				Debug.Assert( r % 2 == 0 );
-				td.Order = System.Math.Max( 1, r / 2 );
-				td.GeodesicLength = r * step;
+				// The twist is the shortest translation along the geodesic that is a symmetry of the tiling.
+				// For Petrie geodesics, that is the glide-reflection squared (a translation by two steps),
+				// so if the closed geodesic has r steps, that is an order r/2 twist.
+				double length = lengthPerGeodesic[root];
+				int order = (int)System.Math.Round( length / translation );
+				Debug.Assert( Tolerance.Equal( order * translation, length, 1e-6 ) );
+				Debug.Assert( !petrie || cornersPerGeodesic[root] == 2 * order );
+				td.Order = System.Math.Max( 1, order );
+				td.GeodesicLength = length;
 				td.Reverse = false;
 
 				IdentifiedTwistData collection = collections[root];
@@ -1716,13 +1991,102 @@
 		}
 
 		/// <summary>
+		/// The centers where we might find the neighbors of some geodesic twist data, along its geodesic (in both directions).
+		/// </summary>
+		private static IEnumerable<Vector3D> GeodesicNeighborCenters( TwistData td, bool petrie, double[] sideLengths )
+		{
+			if( petrie )
+			{
+				yield return td.Axis.Forward;
+				yield return td.Axis.PointAt( -td.Axis.Step, 0 );
+				yield break;
+			}
+
+			// Mirror geodesics are made of triangle sides, possibly of different kinds (and lengths).
+			foreach( double length in sideLengths )
+			{
+				double dist = ( td.GeodesicSideLength + length ) / 2;
+				yield return td.Axis.PointAt( dist, 0 );
+				yield return td.Axis.PointAt( -dist, 0 );
+			}
+		}
+
+		/// <summary>
+		/// Fill out which logical triangle side some mirror geodesic twist data is on.
+		/// 
+		/// We identify sides by the logical elements they touch, using the topology analyzer:
+		/// a face-to-edge side by its face, edge, and the edge's two vertices; a face-to-vertex side by its face, vertex, and the vertex's two edges in the face;
+		/// a half-edge by its edge and vertex. The extra elements distinguish sides when a face meets the same edge or vertex more than once.
+		/// 
+		/// The template orientation (away from the vertex or face center) is already consistent for all copies, so no normalization is needed.
+		/// Returns false if we couldn't figure this out.
+		/// </summary>
+		private bool SetupMirrorSide( TwistData td, Cell cell, TopologyAnalyzer topology, Dictionary<System.Tuple<int, int, int, int>, int> cornerIds )
+		{
+			List<Segment> segs = cell.Boundary.Segments;
+			System.Func<Vector3D, int> vertexIndex = v =>
+			{
+				// The topology analyzer identifies vertices by the cell's own boundary points.
+				Segment seg = segs.FirstOrDefault( s => s.P1.Compare( v, 1e-6 ) );
+				return seg == null ? -1 : topology.GetLogicalElementIndex( ElementType.Vertex, InfinitySafe( seg.P1 ) );
+			};
+
+			// NOTE: The topology analyzer identifies edges by transformed template midpoints, which is exactly how we got these.
+			System.Func<Vector3D, int> edgeIndex = mid => topology.GetLogicalElementIndex( ElementType.Edge, InfinitySafe( mid ) );
+
+			int type = (int)td.GeodesicSideType;
+			System.Tuple<int, int, int, int> key = null;
+			switch( td.GeodesicSideType )
+			{
+				case GeodesicFamily.Q:
+				{
+					int face = topology.GetLogicalElementIndex( ElementType.Face, InfinitySafe( cell.Center ) );
+					int edge = edgeIndex( td.GeodesicKeyEdgeMid.Value );
+					int v1 = vertexIndex( td.GeodesicKeyVertex.Value ), v2 = vertexIndex( td.GeodesicKeyEdgeEnd.Value );
+					if( face == -1 || edge == -1 || v1 == -1 || v2 == -1 )
+						return false;
+					key = System.Tuple.Create( type * 1000000 + face, edge, v1, v2 );
+					break;
+				}
+				case GeodesicFamily.R:
+				{
+					int face = topology.GetLogicalElementIndex( ElementType.Face, InfinitySafe( cell.Center ) );
+					int vertex = vertexIndex( td.GeodesicKeyVertex.Value );
+					int e1 = edgeIndex( td.GeodesicKeyEdgeMid.Value ), e2 = edgeIndex( td.GeodesicKeyEdgeMid2.Value );
+					if( face == -1 || vertex == -1 || e1 == -1 || e2 == -1 )
+						return false;
+					key = System.Tuple.Create( type * 1000000 + face, vertex, e1, e2 );
+					break;
+				}
+				case GeodesicFamily.P:
+				{
+					int edge = edgeIndex( td.GeodesicKeyEdgeMid.Value );
+					int vertex = vertexIndex( td.GeodesicKeyVertex.Value );
+					if( edge == -1 || vertex == -1 )
+						return false;
+					key = System.Tuple.Create( type * 1000000, edge, vertex, -1 );
+					break;
+				}
+			}
+
+			int id;
+			if( !cornerIds.TryGetValue( key, out id ) )
+			{
+				id = cornerIds.Count;
+				cornerIds[key] = id;
+			}
+			td.GeodesicCornerId = id;
+			return true;
+		}
+
+		/// <summary>
 		/// Fill out which logical face corner some geodesic twist data cuts.
 		/// A corner is identified by its logical face and its two logical edges.
 		/// We also normalize the orientation, to head toward the edge with the lower logical index.
 		/// That makes the orientation consistent for all twist data cutting the same logical corner.
 		/// Returns false if we couldn't figure this out.
 		/// </summary>
-		private bool SetupGeodesicCorner( TwistData td, Cell cell, TopologyAnalyzer topology, Dictionary<System.Tuple<int, int, int>, int> cornerIds )
+		private bool SetupGeodesicCorner( TwistData td, Cell cell, TopologyAnalyzer topology, Dictionary<System.Tuple<int, int, int, int>, int> cornerIds )
 		{
 			// NOTE: The topology analyzer identifies edges by transformed template midpoints, which is exactly how we got these.
 			int face = topology.GetLogicalElementIndex( ElementType.Face, InfinitySafe( cell.Center ) );
@@ -1734,7 +2098,7 @@
 			if( front > back )
 				td.FlipGeodesic();
 
-			var key = System.Tuple.Create( face, System.Math.Min( back, front ), System.Math.Max( back, front ) );
+			var key = System.Tuple.Create( -1, face, System.Math.Min( back, front ), System.Math.Max( back, front ) );
 			int id;
 			if( !cornerIds.TryGetValue( key, out id ) )
 			{
@@ -2151,9 +2515,9 @@
 		/// For geodesic puzzles, find the geodesic closest to a location.
 		/// onLeft says which side of it (relative to its canonical orientation) the location is on.
 		///
-		/// Twist data centers are spaced one step apart along every lift, so if a geodesic is at distance δ from the location,
-		/// some twist data on it has its center within δ + step/2. The best geodesic is no further than the one through the nearest center,
-		/// so a search radius of d0 + step/2 suffices (d0 the distance to the nearest center).
+		/// Twist data centers are spaced at most GeodesicSpacing apart along every lift, so if a geodesic is at distance δ from the location,
+		/// some twist data on it has its center within δ + spacing/2. The best geodesic is no further than the one through the nearest center,
+		/// so a search radius of d0 + spacing/2 suffices (d0 the distance to the nearest center).
 		///
 		/// NOTE: The location should not be transformed by any mouse movements.
 		/// </summary>
@@ -2166,7 +2530,7 @@
 
 			double d0 = HyperbolicDistance( location, nearest.Center );
 			NearTreeObject[] closeObjects;
-			if( !m_twistDataNearTree.FindCloseObjects( out closeObjects, location, d0 + nearest.Axis.Step / 2 + 1e-6 ) )
+			if( !m_twistDataNearTree.FindCloseObjects( out closeObjects, location, d0 + nearest.GeodesicSpacing / 2 + 1e-6 ) )
 				closeObjects = new NearTreeObject[0];
 
 			TwistData best = null;
