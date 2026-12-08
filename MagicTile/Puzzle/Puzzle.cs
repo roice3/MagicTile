@@ -2212,13 +2212,15 @@
 					{
 						if( td.WillAffectCell( slave, this.IsSpherical ) )
 						{
-							result.Add( slave );
+							// List.Add isn't thread safe (adds could be lost, or nulls slip in).
+							lock( result )
+								result.Add( slave );
 							break;
 						}
 					}
 				} );
 
-				// In debugging, sometimes nulls would slip in. I haven't tracked down what is going on there. Could parallel be doing it?
+				// In debugging, sometimes nulls would slip in. That was from adding to the list in parallel without a lock.
 				m_stateCalcCells = result.Distinct().Where( c => c != null ).ToList();
 				m_stateCalcCellSet = new HashSet<Cell>( m_stateCalcCells );
 				return;
@@ -2254,7 +2256,9 @@
 				foreach( TwistData td in hotTwists )
 					if( td.WillAffectCell( slave, this.IsSpherical ) )
 					{
-						result.Add( slave );
+						// List.Add isn't thread safe.
+						lock( result )
+							result.Add( slave );
 						break;
 					}
 			} );
