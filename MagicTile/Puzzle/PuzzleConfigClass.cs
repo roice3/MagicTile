@@ -81,6 +81,9 @@
 			if( this.SlicingCircles.SystolicTwisting )
 				foreach( Distance d in this.SlicingCircles.Systolic )
 					result += string.Format( CultureInfo.InvariantCulture, " S{0}", d.SaveToStringShort() );
+			if( this.SlicingCircles.GeodesicTwisting )
+				foreach( Distance d in this.SlicingCircles.Geodesics )
+					result += string.Format( CultureInfo.InvariantCulture, " G{0}", d.SaveToStringShort() );
 			return result;
 		}
 	}
@@ -198,7 +201,7 @@
 		/// All the puzzles we represent.
 		/// </summary>
 		public void GetPuzzles( out PuzzleConfig[] tilings, out PuzzleConfig[] face, out PuzzleConfig[] edge, 
-			out PuzzleConfig[] vertex, out PuzzleConfig[] mixed, out PuzzleConfig[] systolic, out PuzzleConfig[] toggles )
+			out PuzzleConfig[] vertex, out PuzzleConfig[] mixed, out PuzzleConfig[] systolic, out PuzzleConfig[] geodesic, out PuzzleConfig[] toggles )
 		{
 			PuzzleConfig tiling = NonSpecific();
 			tiling.MenuName = "Tiling";
@@ -251,7 +254,8 @@
 			edge = puzzles.Where( p => p.SlicingCircles.EdgeTwistingOnly ).ToArray();
 			vertex = puzzles.Where( p => p.SlicingCircles.VertexTwistingOnly ).ToArray();
 			systolic = puzzles.Where( p => p.SlicingCircles.SystolicTwistingOnly ).ToArray();
-			mixed = puzzles.Except( face ).Except( edge ).Except( vertex ).Except( systolic ).ToArray();
+			geodesic = puzzles.Where( p => p.SlicingCircles.GeodesicTwistingOnly ).ToArray();
+			mixed = puzzles.Except( face ).Except( edge ).Except( vertex ).Except( systolic ).Except( geodesic ).ToArray();
 		}
 
 		private PuzzleConfig NonSpecific()

@@ -469,6 +469,10 @@
 				{ 
 					GLUtils.DrawCircleSafe( toDraw, c, t );
 				}
+				else if( m_puzzle.Config.Geodesic )
+				{
+					GLUtils.DrawHypercycle( toDraw, c, t );
+				}
 				else if( m_puzzle.Config.Systolic )
 				{
 					GLUtils.DrawHypercycle( toDraw, c, t );
@@ -530,8 +534,33 @@
 					GLUtils.DrawHypercycle( toDraw, Color.White, t );
 				}
 			}
+
+			// For geodesic puzzles, also draw the geodesic itself.
+			// Which side of it the mouse is on matters (for direction and slice order), so it helps to see it.
+			if( m_puzzle.Config.Geodesic && m_closestTwistingCircles.Geodesic )
+			{
+				foreach( TwistData twistData in m_closestTwistingCircles.IdentifiedTwistData.TwistDataForDrawing )
+				{
+					CircleNE toDraw = new CircleNE( twistData.Axis.Geodesic(), twistData.Axis.PointAt( 0, 1 ) );
+
+					System.Func<Vector3D, Vector3D> t = null;
+					if( additionalTransform == null )
+					{
+						if( -1 == LOD( toDraw, stateCalcCell: false ) )
+							continue;
+						t = GrabModelTransform();
+					}
+					else
+						t = v => additionalTransform.Apply( v );
+
+					GLUtils.DrawHypercycle( toDraw, Color.White, t );
+				}
+			}
 		}
 		private TwistData m_closestTwistingCircles = null;
+
+		// This is for geodesic puzzles. Whether the mouse is on the left of the closest geodesic (relative to its canonical orientation).
+		private bool m_closestOnLeft = true;
 
 		// This is for systolic puzzles. We need more info than just the closest twisting circles.
 		private int m_closestGeodesicSeg = -1;
@@ -1134,7 +1163,8 @@
 				{
 					int twistDataIndex = pixel.R;
 					m_closestTwistingCircles = m_puzzle.AllTwistData[twistDataIndex].TwistDataForStateCalcs.First();
-					reverseTwist = pixel.G != 0;
+					reverseTwist = ( pixel.G & 1 ) != 0;
+					m_closestOnLeft = ( pixel.G & 2 ) == 0;	// Only meaningful for geodesic puzzles.
 				}
 			}
 
@@ -1688,14 +1718,26 @@
 				// We'll color backfacing differently, so that we can reverse twisting for those.
 				// We also have to take into consideration the orienation of the twist data itself.
 				var td = m_puzzle.SurfaceElementTwistData1[i / 3];
+				bool[] sides = m_puzzle.SurfaceElementOnLeft1;
 				if( m_surface == Surface.Sphere && !m_lowerHemisphere )
+				{
 					td = m_puzzle.SurfaceElementTwistData2[i / 3];
+					sides = m_puzzle.SurfaceElementOnLeft2;
+				}
 				if( m_surface == Surface.Dini )
+				{
 					td = m_puzzle.SurfacePatchTwistData[m_surfacePatch][i / 3];
+					sides = m_puzzle.SurfacePatchOnLeft[m_surfacePatch];
+				}
 				Color c = Color.Black;
 				if( td != null )
 				{
 					int orientation = backFacing ^ td.Reverse ? 1 : 0;
+
+					// For geodesic puzzles, we also need to know which side of the geodesic we are on.
+					if( sides != null && i / 3 < sides.Length && !sides[i / 3] )
+						orientation |= 2;
+
 					c = Color.FromArgb( td.IdentifiedTwistData.Index, orientation, 1 );
 				}
 
@@ -1962,7 +2004,14 @@
 			// Earthquakes move the pants themselves, so for those we keep choosing by the closest pants.
 			Vector3D mouse = spaceCoordsNoMouseMotion.Value;
 			int prevSeg = m_closestGeodesicSeg;
-			if( m_puzzle.Config.Systolic && !m_puzzle.Config.Earthquake )
+			bool prevOnLeft = m_closestOnLeft;
+			if( m_puzzle.Config.Geodesic )
+			{
+				m_closestTwistingCircles = m_puzzle.ClosestGeodesic( mouse, out m_closestOnLeft );
+				if( prevOnLeft != m_closestOnLeft )
+					return true;
+			}
+			else if( m_puzzle.Config.Systolic && !m_puzzle.Config.Earthquake )
 			{
 				m_closestTwistingCircles = m_puzzle.ClosestSystole( mouse, out m_closestGeodesicSeg );
 			}
@@ -2176,6 +2225,12 @@
 			}
 			else
 				twist.SliceMask = this.SliceMaskSafe;
+
+			// For geodesic puzzles, we store twists relative to the geodesic's canonical orientation.
+			// A left click turns CCW as seen from the mouse's side, which is a backward translation if the mouse is on the right.
+			// (SliceMaskSafe has already mapped the slices.)
+			if( m_puzzle.Config.Geodesic && !m_closestOnLeft )
+				twist.LeftClick = !twist.LeftClick;
 			
 			// Correction when clicking on mirrored tiles for non-orientable puzzles.
 			// We want the user to always see the tiles they left-click turn CCW.
@@ -2206,7 +2261,14 @@
 				if( m_puzzle.Config.Systolic )
 					return MagicTile.SliceMask.DirSegToMask( m_closestGeodesicSeg );
 
-				return 0 == SliceMask ? 1 : SliceMask;
+				int mask = 0 == SliceMask ? 1 : SliceMask;
+
+				// For geodesic puzzles, slice 1 is the strip furthest toward the mouse.
+				// Our stored (canonical) order goes from the left of the geodesic to the right.
+				if( m_puzzle.Config.Geodesic && m_closestTwistingCircles != null && m_closestTwistingCircles.Geodesic && !m_closestOnLeft )
+					mask = TwistData.ReverseGeodesicSliceMask( mask, m_closestTwistingCircles.NumSlices );
+
+				return mask;
 			}
 		}	
 

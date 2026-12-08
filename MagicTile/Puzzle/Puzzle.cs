@@ -474,7 +474,83 @@
 				}
 			}
 
+			if( this.Config.Geodesic )
+				result.AddRange( TemplateGeodesicTwistData( template ) );
+
 			return result;
+		}
+
+		/// <summary>
+		/// Template twist data for geodesic puzzles.
+		/// 
+		/// We use the Petrie-midpoint geodesics: these join midpoints of consecutive edges of a Petrie polygon,
+		/// so they cut one corner of each face they cross (alternating sides).
+		/// Each face corner is cut by exactly one of them, so we make one twist data per corner of the template tile,
+		/// centered at the midpoint of the corner-cutting step. The forward point of the axis is the next step's midpoint.
+		/// 
+		/// The orientations here are provisional. A canonical orientation for each surface geodesic is chosen when we set up the full puzzle.
+		/// </summary>
+		private IEnumerable<TwistData> TemplateGeodesicTwistData( Tile template )
+		{
+			List<TwistData> result = new List<TwistData>();
+
+			// The cut offsets, from left to right.
+			// Each distance d gives cuts at hyperbolic distance d on both sides of the geodesic.
+			// NOTE: This closely matches the older systolic puzzles. Their S-distance was used as a full width, but the offsetting
+			//		 treated the half width as a Euclidean displacement in the disk, so the effective hyperbolic offset was 2*atanh(d/2), which is very nearly d.
+			List<double> offsets = new List<double>();
+			foreach( Distance d in this.Config.SlicingCircles.Geodesics )
+			{
+				double offset = d.Dist( this.Config.P, this.Config.Q );
+				offsets.Add( offset );
+				offsets.Add( -offset );
+			}
+			double[] sorted = offsets.Distinct( new DoubleEqualityComparer() ).OrderByDescending( o => o ).ToArray();
+			if( sorted.Length < 2 )
+				return result;
+
+			List<Segment> segs = template.Boundary.Segments;
+			int p = segs.Count;
+			for( int i=0; i<p; i++ )
+			{
+				// The corner is at the start of segment i.
+				// NOTE: The template is centered at the origin, so segment midpoints are hyperbolic midpoints.
+				Segment prev = segs[( i + p - 1 ) % p];
+				Segment next = segs[i];
+				Vector3D ma = prev.Midpoint;
+				Vector3D mb = next.Midpoint;
+
+				// Work in a frame where ma is at the origin.
+				Mobius toFrame = new Mobius();
+				toFrame.Isometry( Geometry.Hyperbolic, 0, -ma );
+				Mobius fromFrame = toFrame.Inverse();
+				Vector3D dir = toFrame.Apply( mb );
+				double step = DonHatch.e2hNorm( dir.Abs() );
+				dir.Normalize();
+				Vector3D center = fromFrame.Apply( dir * DonHatch.h2eNorm( step / 2 ) );
+				Vector3D forward = fromFrame.Apply( dir * DonHatch.h2eNorm( 3 * step / 2 ) );
+
+				TwistData twistData = new TwistData();
+				twistData.TwistType = ElementType.Geodesic;
+				twistData.Center = center;
+				twistData.Order = 1;	// Set properly once we know how long the closed geodesics are.
+				twistData.Axis = new GeodesicAxis( center, forward );
+				twistData.GeodesicOffsets = sorted;
+				twistData.Circles = sorted.Select( o => (CircleNE)new GeodesicCut( twistData.Axis, o ) ).ToArray();
+				twistData.NumSlices = sorted.Length - 1;
+				twistData.GeodesicMargin = 2 * segs.Max( seg => DonHatch.e2hNorm( seg.P1.Abs() ) );
+				twistData.GeodesicEdgeMidBack = ma;
+				twistData.GeodesicEdgeMidFront = mb;
+				result.Add( twistData );
+			}
+
+			return result;
+		}
+
+		private class DoubleEqualityComparer : IEqualityComparer<double>
+		{
+			public bool Equals( double d1, double d2 ) { return Tolerance.Equal( d1, d2 ); }
+			public int GetHashCode( double d ) { return Math.Round( d, 6 ).GetHashCode(); }
 		}
 
 		/// <summary>
@@ -502,6 +578,11 @@
 					yield return cNE;
 				}
 			}
+			else if( Config.Geodesic )
+			{
+				foreach( CircleNE cut in GeodesicSlicers( tiling, template, templateSlicers ) )
+					yield return cut;
+			}
 			else
 			{ 
 				foreach( TwistData twistData in templateSlicers )
@@ -523,7 +604,7 @@
 
 					// We may need to use more tiles for slicing on Euclidean and Hyperbolic puzzles.
 					// This code doesn't work for the systolic puzzle though (because the slicing circles cover so many tiles).
-					if( (Config.Geometry == Geometry.Euclidean || Config.Geometry == Geometry.Hyperbolic) && !Config.Systolic )
+					if( (Config.Geometry == Geometry.Euclidean || Config.Geometry == Geometry.Hyperbolic) && !Config.Systolic && !Config.Geodesic )
 					{
 						// Get all tiles within the slicing circle.
 						double cutoff = slicingCircle.Radius;
@@ -563,6 +644,87 @@
 						yield return result;
 					}
 				}
+			}
+		}
+
+		/// <summary>
+		/// The cuts that slice the template tile for geodesic puzzles.
+		/// 
+		/// Wide strips can have cuts from geodesics that pass well away from the template, 
+		/// so we can't just use the geodesics of nearby tiles, like we do for other puzzles.
+		/// A lift of a geodesic whose cut at offset w reaches the template's circumcircle (radius ρ) is within w + ρ of the origin,
+		/// and it cuts a corner of some tile within half a step of that, so that tile's center is within w + 2ρ + step/2.
+		/// We take the geodesics of all those tiles, and keep the cuts that come within ρ of the origin.
+		/// </summary>
+		private IEnumerable<CircleNE> GeodesicSlicers( Tiling tiling, Tile template, IEnumerable<TwistData> templateSlicers )
+		{
+			TwistData[] geodesicTemplates = templateSlicers.Where( t => t.Geodesic ).ToArray();
+			if( geodesicTemplates.Length == 0 )
+				yield break;
+
+			double maxOffset = geodesicTemplates.Max( t => t.GeodesicOffsets.Max( o => Math.Abs( o ) ) );
+			double step = geodesicTemplates[0].Axis.Step;
+			double circumRadius = template.Boundary.Vertices.Max( v => DonHatch.e2hNorm( v.Abs() ) );
+			double cutoff = maxOffset + 2 * circumRadius + step / 2 + 1e-6;
+
+			List<Isometry> isometries = new List<Isometry>();
+			isometries.Add( new Isometry() );
+			foreach( Tile t in tiling.Tiles )
+			{
+				if( t.Center.Abs() >= 1 || DonHatch.e2hNorm( t.Center.Abs() ) > cutoff )
+					continue;
+
+				// See the note about mirrored tile isometries in Slicers.
+				Isometry isometry = new Isometry();
+				isometry.CalculateFromTwoPolygons( template, t.Boundary, this.Config.Geometry );
+				isometries.Add( isometry.Inverse() );
+			}
+
+			// NOTE: The standard comparer also compares CenterNE, which differs for the same cut coming from different lifts.
+			HashSet<Circle> complete = new HashSet<Circle>( new CurveComparer() );
+			foreach( TwistData twistData in geodesicTemplates )
+			foreach( CircleNE slicingCircle in twistData.Circles )
+			foreach( Isometry i in isometries )
+			{
+				GeodesicCut cut = ( (GeodesicCut)slicingCircle ).Clone();
+				cut.Transform( i );
+
+				// Does it come near the template?
+				if( Math.Abs( cut.SignedDistance( new Vector3D() ) ) > circumRadius + 1e-6 )
+					continue;
+
+				if( complete.Contains( cut ) )
+					continue;
+
+				complete.Add( cut );
+				yield return cut;
+			}
+		}
+
+		/// <summary>
+		/// Compares circles as curves (center and radius, or the line through two points).
+		/// </summary>
+		private class CurveComparer : IEqualityComparer<Circle>
+		{
+			public bool Equals( Circle c1, Circle c2 )
+			{
+				if( c1.IsLine != c2.IsLine )
+					return false;
+				if( c1.IsLine )
+				{
+					Vector3D d1 = c1.P2 - c1.P1, d2 = c2.P2 - c2.P1;
+					return
+						Tolerance.Zero( d1.Cross( d2 ).Abs() ) &&
+						Tolerance.Zero( d1.Cross( c2.P1 - c1.P1 ).Abs() );
+				}
+				return c1.Center == c2.Center && Tolerance.Equal( c1.Radius, c2.Radius );
+			}
+
+			public int GetHashCode( Circle c )
+			{
+				if( c.IsLine )
+					return 0;
+				return Math.Round( c.Radius, 5 ).GetHashCode();
 			}
 		}
 
@@ -625,7 +787,11 @@
 			foreach( Polygon slicee in slicees )
 			{
 				List<Polygon> tempSliced2;
-				if( Config.Systolic )
+				if( slicer is GeodesicCut )
+				{
+					SlicePolygonWithGeodesicCut( slicee, (GeodesicCut)slicer, this.Config.SlicingCircles.Thickness, out tempSliced2 );
+				}
+				else if( Config.Systolic )
 				{
 					// ZZZ - cuts may be hypercycles (not geodesic). Hoping it is close enough.
 					Slicer.SlicePolygonWithHyperbolicGeodesic( slicee, slicer, this.Config.SlicingCircles.Thickness, out tempSliced2 );
@@ -638,6 +804,32 @@
 			// On to the next level...
 			slicers.RemoveAt( lastIndex );
 			SliceRecursive( tempSliced, slicers, ref sliced );
+		}
+
+		/// <summary>
+		/// Slice a polygon with a thickened geodesic cut.
+		/// The cut is the band between the hypercycles at offset +- thickness/2 from it, and is removed.
+		/// Because the cut knows its axis, we can tell which side of it each piece is on by signed distance.
+		/// (We average over the piece's vertices, since the centroid of a piece curving along a hypercycle can be on the other side of it.)
+		/// </summary>
+		private static void SlicePolygonWithGeodesicCut( Polygon slicee, GeodesicCut cut, double thickness, out List<Polygon> output )
+		{
+			output = new List<Polygon>();
+			double half = thickness / 2;
+			GeodesicAxis axis = cut.Axis;
+			Circle left = axis.Hypercycle( cut.Offset + half );
+			Circle right = axis.Hypercycle( cut.Offset - half );
+
+			List<Polygon> sliced;
+			Slicer.SlicePolygon( slicee.Clone(), left, out sliced );
+			foreach( Polygon piece in sliced )
+				if( axis.SignedDistance( piece.Vertices ) > cut.Offset + half )
+					output.Add( piece );
+
+			Slicer.SlicePolygon( slicee.Clone(), right, out sliced );
+			foreach( Polygon piece in sliced )
+				if( axis.SignedDistance( piece.Vertices ) < cut.Offset - half )
+					output.Add( piece );
 		}
 
 		// ZZZ - clean up naming (confusing with classes in PuzzleConfig.cs).
@@ -1269,6 +1461,24 @@
 			}
 			transformedTwistData.Circles = transformedCircles.ToArray();
 
+			// Geodesic data.
+			if( untransformed.Geodesic )
+			{
+				transformedTwistData.Axis = untransformed.Axis.Transformed( isometry );
+				transformedTwistData.GeodesicOffsets = untransformed.GeodesicOffsets;
+				transformedTwistData.GeodesicLength = untransformed.GeodesicLength;
+				transformedTwistData.GeodesicMargin = untransformed.GeodesicMargin;
+				transformedTwistData.GeodesicEdgeMidBack = isometry.Apply( untransformed.GeodesicEdgeMidBack );
+				transformedTwistData.GeodesicEdgeMidFront = isometry.Apply( untransformed.GeodesicEdgeMidFront );
+
+				// A reflection keeps the direction of the axis, but swaps its sides.
+				if( isometry.Reflected )
+				{
+					transformedTwistData.GeodesicOffsets = untransformed.GeodesicOffsets.Reverse().Select( o => -o ).ToArray();
+					transformedTwistData.Circles = transformedTwistData.Circles.Reverse().ToArray();
+				}
+			}
+
 			return transformedTwistData;
 		}
 
@@ -1349,6 +1559,254 @@
 		}
 
 		/// <summary>
+		/// Sets up twisting for geodesic puzzles.
+		///
+		/// Every cell gets twist data for each of its corners (via the template), so every lift of every surface geodesic is covered.
+		/// We group the corners into surface geodesics by walking forward along the axes (each step takes us to the next corner cut by the same geodesic),
+		/// and pick a canonical orientation for each surface geodesic along the way. That orientation is what lets us store a twist without reference to
+		/// the side of the geodesic the user clicked on.
+		/// </summary>
+		private void SetupTwistDataForFullPuzzle_Geodesic( TopologyAnalyzer topology, TwistData[] templateTwistDataArray, Dictionary<Vector3D, TwistData> twistDataMap )
+		{
+			Dictionary<System.Tuple<int, int, int>, int> cornerIds = new Dictionary<System.Tuple<int, int, int>, int>();
+			List<TwistData> all = new List<TwistData>();
+			HashSet<TwistData> forStateCalcs = new HashSet<TwistData>();
+
+			foreach( Cell master in this.MasterCells )
+			foreach( Cell cell in new Cell[] { master }.Concat( SlaveCells( master ) ) )
+			{
+				if( master.Reflected ^ cell.Reflected )
+				{
+					// This would require a non-orientable surface, which we don't support for geodesic twisting (yet).
+					Debug.Assert( false );
+					continue;
+				}
+
+				foreach( TwistData template in templateTwistDataArray )
+				{
+					if( !template.Geodesic )
+						continue;
+
+					Vector3D centerSafe;
+					if( TwistDataMapped( twistDataMap, cell, template.Center, out centerSafe ) )
+						continue;
+
+					TwistData td = TransformedTwistDataForIsometry( cell.IsometryInverse, template, reverse: false );
+					if( !SetupGeodesicCorner( td, cell, topology, cornerIds ) )
+						continue;
+
+					twistDataMap[centerSafe] = td;
+					all.Add( td );
+					if( m_stateCalcCellSet.Contains( cell ) )
+						forStateCalcs.Add( td );
+				}
+			}
+
+			// Group the corners into surface geodesics, tracking relative orientation.
+			// orientation[c] says whether corner c is reversed relative to the root of its set.
+			int numCorners = cornerIds.Count;
+			int[] parent = Enumerable.Range( 0, numCorners ).ToArray();
+			bool[] orientation = new bool[numCorners];
+			System.Func<int, int> find = null;
+			find = c =>
+			{
+				if( parent[c] == c )
+					return c;
+				int root = find( parent[c] );
+				orientation[c] ^= orientation[parent[c]];
+				parent[c] = root;
+				return root;
+			};
+
+			// For looking up twist data by center.
+			// NOTE: This used to be a hyperbolic NearTree, but that was the slowest part of setting up twisting.
+			GeodesicCenterLookup centers = new GeodesicCenterLookup( all );
+
+			// Link each corner to its neighbors along the geodesic, in both directions.
+			// (We need both, since neighboring corners might each be oriented toward the other.)
+			bool consistent = true;
+			foreach( TwistData td in all )
+			foreach( Vector3D neighborCenter in new Vector3D[] { td.Axis.Forward, td.Axis.PointAt( -td.Axis.Step, 0 ) } )
+			{
+				TwistData neighbor = FindGeodesicTwistData( centers, neighborCenter );
+				if( neighbor == null )
+					continue;
+
+				bool flipped = !td.Axis.SameOrientation( neighbor.Axis );
+				int c1 = td.GeodesicCornerId, c2 = neighbor.GeodesicCornerId;
+				int r1 = find( c1 ), r2 = find( c2 );
+				if( r1 == r2 )
+				{
+					if( ( orientation[c1] ^ orientation[c2] ) != flipped )
+						consistent = false;
+					continue;
+				}
+
+				parent[r2] = r1;
+				orientation[r2] = orientation[c1] ^ orientation[c2] ^ flipped;
+			}
+
+			if( !consistent )
+			{
+				// The geodesics would be one-sided, which we don't support.
+				Debug.Assert( false );
+				return;
+			}
+
+			// Make a collection for each surface geodesic, in a stable order.
+			Dictionary<int, IdentifiedTwistData> collections = new Dictionary<int, IdentifiedTwistData>();
+			Dictionary<int, int> cornersPerGeodesic = new Dictionary<int, int>();
+			for( int c = 0; c < numCorners; c++ )
+			{
+				int root = find( c );
+				if( !collections.ContainsKey( root ) )
+				{
+					collections[root] = new IdentifiedTwistData();
+					cornersPerGeodesic[root] = 0;
+				}
+				cornersPerGeodesic[root]++;
+			}
+
+			double step = templateTwistDataArray.First( t => t.Geodesic ).Axis.Step;
+			foreach( TwistData td in all )
+			{
+				int c = td.GeodesicCornerId;
+				int root = find( c );
+				if( orientation[c] )
+					td.FlipGeodesic();
+
+				// The twist is the glide-reflection squared, i.e. a translation by two steps.
+				// If the closed geodesic has r steps, that is an order r/2 twist.
+				int r = cornersPerGeodesic[root];
+				Debug.Assert( r % 2 == 0 );
+				td.Order = System.Math.Max( 1, r / 2 );
+				td.GeodesicLength = r * step;
+				td.Reverse = false;
+
+				IdentifiedTwistData collection = collections[root];
+				td.IdentifiedTwistData = collection;
+				collection.TwistDataForDrawing.Add( td );
+				if( forStateCalcs.Contains( td ) )
+					collection.TwistDataForStateCalcs.Add( td );
+			}
+
+			// Twist data on the same lift of a geodesic would do identical work in state calcs, so only keep one per lift.
+			foreach( IdentifiedTwistData collection in collections.Values )
+			{
+				List<TwistData> unique = new List<TwistData>();
+				foreach( TwistData td in collection.TwistDataForStateCalcs )
+				{
+					TwistData match = unique.FirstOrDefault( u => u.Axis.SameGeodesic( td.Axis ) );
+					if( match == null )
+					{
+						unique.Add( td );
+						continue;
+					}
+					Debug.Assert( match.Axis.SameOrientation( td.Axis ) );
+				}
+				collection.TwistDataForStateCalcs = unique;
+			}
+
+			// Assign indices, and save to puzzle.
+			foreach( IdentifiedTwistData collection in collections.Values.Where( c => c.TwistDataForDrawing.Count > 0 ) )
+			{
+				collection.Index = this.AllTwistData.Count;
+				this.AllTwistData.Add( collection );
+			}
+		}
+
+		/// <summary>
+		/// Fill out which logical face corner some geodesic twist data cuts.
+		/// A corner is identified by its logical face and its two logical edges.
+		/// We also normalize the orientation, to head toward the edge with the lower logical index.
+		/// That makes the orientation consistent for all twist data cutting the same logical corner.
+		/// Returns false if we couldn't figure this out.
+		/// </summary>
+		private bool SetupGeodesicCorner( TwistData td, Cell cell, TopologyAnalyzer topology, Dictionary<System.Tuple<int, int, int>, int> cornerIds )
+		{
+			// NOTE: The topology analyzer identifies edges by transformed template midpoints, which is exactly how we got these.
+			int face = topology.GetLogicalElementIndex( ElementType.Face, InfinitySafe( cell.Center ) );
+			int back = topology.GetLogicalElementIndex( ElementType.Edge, InfinitySafe( td.GeodesicEdgeMidBack ) );
+			int front = topology.GetLogicalElementIndex( ElementType.Edge, InfinitySafe( td.GeodesicEdgeMidFront ) );
+			if( face == -1 || back == -1 || front == -1 || back == front )
+				return false;
+
+			if( front > back )
+				td.FlipGeodesic();
+
+			var key = System.Tuple.Create( face, System.Math.Min( back, front ), System.Math.Max( back, front ) );
+			int id;
+			if( !cornerIds.TryGetValue( key, out id ) )
+			{
+				id = cornerIds.Count;
+				cornerIds[key] = id;
+			}
+			td.GeodesicCornerId = id;
+			return true;
+		}
+
+		/// <summary>
+		/// Look up geodesic twist data by its center.
+		/// </summary>
+		private static TwistData FindGeodesicTwistData( GeodesicCenterLookup centers, Vector3D center )
+		{
+			return centers.Find( center );
+		}
+
+		/// <summary>
+		/// A simple spatial hash for finding twist data by center (Euclidean tolerance, in the disk).
+		/// Points very close to the boundary are skipped, since Euclidean distances get too small out there to tell points apart.
+		/// That's fine for how we use this (linking twist data along geodesics), since the links we need are well inside the disk.
+		/// </summary>
+		private class GeodesicCenterLookup
+		{
+			private const double m_cellSize = 1e-4;
+			private const double m_tolerance = 1e-6;
+			private const double m_maxRadius = 0.999;
+			private Dictionary<long, List<TwistData>> m_buckets = new Dictionary<long, List<TwistData>>();
+
+			public GeodesicCenterLookup( IEnumerable<TwistData> all )
+			{
+				foreach( TwistData td in all )
+				{
+					if( td.Center.Abs() > m_maxRadius )
+						continue;
+
+					long key = Key( Index( td.Center.X ), Index( td.Center.Y ) );
+					List<TwistData> list;
+					if( !m_buckets.TryGetValue( key, out list ) )
+					{
+						list = new List<TwistData>();
+						m_buckets[key] = list;
+					}
+					list.Add( td );
+				}
+			}
+
+			private static long Index( double c ) { return (long)Math.Floor( c / m_cellSize ); }
+			private static long Key( long i, long j ) { return i * 1000003 + j; }
+
+			public TwistData Find( Vector3D p )
+			{
+				if( p.Abs() > m_maxRadius )
+					return null;
+
+				long i0 = Index( p.X ), j0 = Index( p.Y );
+				for( long i = i0 - 1; i <= i0 + 1; i++ )
+				for( long j = j0 - 1; j <= j0 + 1; j++ )
+				{
+					List<TwistData> list;
+					if( !m_buckets.TryGetValue( Key( i, j ), out list ) )
+						continue;
+					foreach( TwistData td in list )
+						if( td.Center.Compare( p, m_tolerance ) )
+							return td;
+				}
+				return null;
+			}
+		}
+
+		/// <summary>
 		/// Here for backward compatibility.
 		/// </summary>
 		private void SetupTwistDataForCell_PreviewVersion( Cell cell, TwistData templateTwistData, bool reverse,
@@ -1409,7 +1867,9 @@
 
 			// Map to help track what is done.
 			Dictionary<Vector3D, TwistData> twistDataMap = new Dictionary<Vector3D, TwistData>();
-			if( Config.Version == Loader.VersionPreview )
+			if( Config.Geodesic )
+				SetupTwistDataForFullPuzzle_Geodesic( topology, templateTwistDataArray, twistDataMap );
+			else if( Config.Version == Loader.VersionPreview )
 				SetupTwistDataForFullPuzzle_PreviewVersion( templateTwistDataArray, twistDataMap );
 			else if( Config.Version == Loader.VersionCurrent )
 				SetupTwistDataForFullPuzzle_VersionCurrent( tiling, topology, templateTwistDataArray, twistDataMap );
@@ -1420,27 +1880,21 @@
 			// Mark affected master cells and stickers.
 			// For spherical, we need to do this for all twist data (because we draw everything instead of using textures).
 			// For euclidean/hyperbolic, we only need to do this for the subset of twist data which will be used for state calcs.
-			foreach( IdentifiedTwistData collection in this.AllTwistData )
+			//
+			// We do this in two passes. Marking the stickers is the expensive part, and for euclidean/hyperbolic,
+			// we only need to keep around twist data for state calcs that touches masters (twist data that doesn't is
+			// dropped below), so we mark masters first, and only mark stickers for twist data we will keep.
+			// Each twist data's marking is independent, so we parallelize over all of them at once
+			// (there can be many collections with only a few twist data each).
+			TwistData[] toMark = this.AllTwistData.SelectMany( collection => isSpherical ?
+				collection.TwistDataForDrawing :
+				collection.TwistDataForStateCalcs ).ToArray();
+			Parallel.For( 0, toMark.Length, i =>
 			{
-				List<TwistData> collectionTwistData = isSpherical ? 
-					collection.TwistDataForDrawing : 
-					collection.TwistDataForStateCalcs;
-				Parallel.For( 0, collectionTwistData.Count, i =>
-				{
-					TwistData twistData = collectionTwistData[i];
-
-					// Mark all the affected master cells.
-					foreach( Cell master in MasterCells )
-						twistData.WillAffectMaster( master, isSpherical );
-
-					// Mark all the affected stickers.
-					// Again, for spherical, we have to do more than just the stateCalcCells.
-					IEnumerable<Cell> cells = isSpherical ? this.AllCells : m_stateCalcCells;
-					foreach( Cell cell in cells )
-					foreach( Sticker sticker in cell.Stickers )
-						twistData.WillAffectSticker( sticker, isSpherical );
-				} );
-			}
+				// Mark all the affected master cells.
+				foreach( Cell master in MasterCells )
+					toMark[i].WillAffectMaster( master, isSpherical );
+			} );
 
 			// Optimization.
 			// We only need to keep around twist data for state calcs that touches masters.  
@@ -1451,6 +1905,19 @@
 						td => td.AffectedMasterCells != null &&
 							  td.AffectedMasterCells.Count > 0 ).ToList();
 			}
+
+			toMark = this.AllTwistData.SelectMany( collection => isSpherical ?
+				collection.TwistDataForDrawing :
+				collection.TwistDataForStateCalcs ).ToArray();
+			Parallel.For( 0, toMark.Length, i =>
+			{
+				// Mark all the affected stickers.
+				// Again, for spherical, we have to do more than just the stateCalcCells.
+				IEnumerable<Cell> cells = isSpherical ? this.AllCells : m_stateCalcCells;
+				foreach( Cell cell in cells )
+				foreach( Sticker sticker in cell.Stickers )
+					toMark[i].WillAffectSticker( sticker, isSpherical );
+			} );
 
 			// Now build the near tree.
 			foreach( KeyValuePair<Vector3D, TwistData> keyValuePair in twistDataMap )
@@ -1472,6 +1939,12 @@
 		{
 			foreach( TwistData td in twistDataMap.Values )
 			{
+				if( td.Geodesic )
+				{
+					td.NumSlicesNoOpp = td.NumSlices;
+					continue;
+				}
+
 				td.NumSlicesNoOpp = td.Circles.Length;
 				if( !IsSpherical )
 					continue;
@@ -1674,6 +2147,59 @@
 			return best;
 		}
 
+		/// <summary>
+		/// For geodesic puzzles, find the geodesic closest to a location.
+		/// onLeft says which side of it (relative to its canonical orientation) the location is on.
+		///
+		/// Twist data centers are spaced one step apart along every lift, so if a geodesic is at distance δ from the location,
+		/// some twist data on it has its center within δ + step/2. The best geodesic is no further than the one through the nearest center,
+		/// so a search radius of d0 + step/2 suffices (d0 the distance to the nearest center).
+		///
+		/// NOTE: The location should not be transformed by any mouse movements.
+		/// </summary>
+		internal TwistData ClosestGeodesic( Vector3D location, out bool onLeft )
+		{
+			onLeft = true;
+			TwistData nearest = ClosestTwistingCircles( location );
+			if( nearest == null || !nearest.Geodesic )
+				return nearest;
+
+			double d0 = HyperbolicDistance( location, nearest.Center );
+			NearTreeObject[] closeObjects;
+			if( !m_twistDataNearTree.FindCloseObjects( out closeObjects, location, d0 + nearest.Axis.Step / 2 + 1e-6 ) )
+				closeObjects = new NearTreeObject[0];
+
+			TwistData best = null;
+			double bestDist = double.MaxValue;
+			double bestCenterDist = double.MaxValue;
+			IEnumerable<TwistData> candidates = closeObjects.Select( o => (TwistData)o.ID ).Concat( new TwistData[] { nearest } );
+			foreach( TwistData td in candidates )
+			{
+				if( !td.Geodesic )
+					continue;
+
+				double signedDist = td.Axis.SignedDistance( location );
+				double d = System.Math.Abs( signedDist );
+				double centerDist = HyperbolicDistance( location, td.Center );
+
+				bool better;
+				if( !Tolerance.Equal( d, bestDist ) )
+					better = d < bestDist;
+				else
+					better = centerDist < bestCenterDist;
+
+				if( better )
+				{
+					best = td;
+					bestDist = d;
+					bestCenterDist = centerDist;
+					onLeft = signedDist >= 0;
+				}
+			}
+
+			return best;
+		}
+
 		private static double HyperbolicDistance( Vector3D p1, Vector3D p2 )
 		{
 			Mobius m = new Mobius();
@@ -1716,7 +2242,7 @@
 			//		 After all, any slave twist will also result in some master twist.
 			//		 This might speed up code below, and get rid of the complexity of the "hotTwists" code.
 			HashSet<Vector3D> complete = new HashSet<Vector3D>();
-			if( this.Config.Systolic )
+			if( this.Config.Systolic || this.Config.Geodesic )
 			{
 				// Get all twist data attached to master cells.
 				List<TwistData> toCheck = new List<TwistData>();
@@ -1739,13 +2265,15 @@
 					{
 						if( td.WillAffectCell( slave, this.IsSpherical ) )
 						{
-							result.Add( slave );
+							// List.Add isn't thread safe (adds could be lost, or nulls slip in).
+							lock( result )
+								result.Add( slave );
 							break;
 						}
 					}
 				} );
 
-				// In debugging, sometimes nulls would slip in. I haven't tracked down what is going on there. Could parallel be doing it?
+				// In debugging, sometimes nulls would slip in. That was from adding to the list in parallel without a lock.
 				m_stateCalcCells = result.Distinct().Where( c => c != null ).ToList();
 				m_stateCalcCellSet = new HashSet<Cell>( m_stateCalcCells );
 				return;
@@ -1781,7 +2309,9 @@
 				foreach( TwistData td in hotTwists )
 					if( td.WillAffectCell( slave, this.IsSpherical ) )
 					{
-						result.Add( slave );
+						// List.Add isn't thread safe.
+						lock( result )
+							result.Add( slave );
 						break;
 					}
 			} );
@@ -1924,6 +2454,8 @@
 			// For each triangle of the surface, cache the closest twisting data.
 			List<TwistData> elementTwistData1 = new List<TwistData>();
 			List<TwistData> elementTwistData2 = new List<TwistData>();
+			List<bool> elementOnLeft1 = new List<bool>();
+			List<bool> elementOnLeft2 = new List<bool>();
 			int[] elements = SurfaceElementIndices;
 			for( int i = 0; i < elements.Length; i++ )
 			{
@@ -1935,8 +2467,10 @@
 				Vector3D p3 = SurfaceTextureCoords[elements[i + 2]];
 				Vector3D avg = (p1 + p2 + p3) / 3;
 
-				TwistData td = ClosestTwistingCircles( avg );
+				bool onLeft;
+				TwistData td = ClosestTwistDataForSurface( avg, out onLeft );
 				elementTwistData1.Add( td );
+				elementOnLeft1.Add( onLeft );
 
 				// We have two patches for the sphere.
 				if( Config.SurfaceConfig.Surface == Surface.Sphere )
@@ -1945,12 +2479,15 @@
 					m.Elliptic( Geometry.Spherical, Complex.ImaginaryOne, Math.PI );
 					avg = m.Apply( avg );
 
-					td = ClosestTwistingCircles( avg );
+					td = ClosestTwistDataForSurface( avg, out onLeft );
 					elementTwistData2.Add( td );
+					elementOnLeft2.Add( onLeft );
 				}
 			}
 			SurfaceElementTwistData1 = elementTwistData1.ToArray();
 			SurfaceElementTwistData2 = elementTwistData2.ToArray();
+			SurfaceElementOnLeft1 = elementOnLeft1.ToArray();
+			SurfaceElementOnLeft2 = elementOnLeft2.ToArray();
 		}
 
 		/// <summary>
@@ -2058,6 +2595,7 @@
 
 			SurfacePatchCells = new Cell[dini.NumPatches][];
 			SurfacePatchTwistData = new TwistData[dini.NumPatches][];
+			SurfacePatchOnLeft = new bool[dini.NumPatches][];
 			for( int k = 0; k < dini.NumPatches; k++ )
 			{
 				double offset = dini.PatchOffset( k );
@@ -2074,18 +2612,22 @@
 				Mobius toOriginal = R3.Geometry.Surface.TranslateAlongDiameter( offset );
 				int[] els = SurfaceElementIndices;
 				TwistData[] twistData = new TwistData[els.Length / 3];
+				bool[] onLeft = new bool[els.Length / 3];
 				System.Threading.Tasks.Parallel.For( 0, twistData.Length, t =>
 				{
 					int i = 3 * t;
 					Vector3D avg = ( coords[els[i]] + coords[els[i + 1]] + coords[els[i + 2]] ) / 3;
-					twistData[t] = ClosestTwistingCircles( toOriginal.Apply( avg ) );
+					twistData[t] = ClosestTwistDataForSurface( toOriginal.Apply( avg ), out onLeft[t] );
 				} );
 				SurfacePatchTwistData[k] = twistData;
+				SurfacePatchOnLeft[k] = onLeft;
 			}
 
 			SurfaceRenderingCells = SurfacePatchCells[0];
 			SurfaceElementTwistData1 = SurfacePatchTwistData[0];
 			SurfaceElementTwistData2 = new TwistData[0];
+			SurfaceElementOnLeft1 = SurfacePatchOnLeft[0];
+			SurfaceElementOnLeft2 = new bool[0];
 		}
 
 		public class DiniParams
@@ -2174,10 +2716,17 @@
 			SurfaceRenderingCells = AllCells.Where( c => samples.Any( v => hDist( c.Boundary.Center, v ) < 2 * cellRadius ) ).ToArray();
 
 			List<TwistData> twistData = new List<TwistData>();
+			List<bool> sides = new List<bool>();
 			for( int i = 0; i < coords.Count; i += 3 )
-				twistData.Add( ClosestTwistingCircles( ( coords[i] + coords[i + 1] + coords[i + 2] ) / 3 ) );
+			{
+				bool onLeft;
+				twistData.Add( ClosestTwistDataForSurface( ( coords[i] + coords[i + 1] + coords[i + 2] ) / 3, out onLeft ) );
+				sides.Add( onLeft );
+			}
 			SurfaceElementTwistData1 = twistData.ToArray();
 			SurfaceElementTwistData2 = new TwistData[0];
+			SurfaceElementOnLeft1 = sides.ToArray();
+			SurfaceElementOnLeft2 = new bool[0];
 		}
 
 		/// <summary>
@@ -2187,12 +2736,34 @@
 		public Cell[][] SurfacePatchCells { get; private set; }
 		public TwistData[][] SurfacePatchTwistData { get; private set; }
 
+		/// <summary>
+		/// For geodesic puzzles, which side of the closest geodesic each surface triangle is on (parallel to the twist data arrays).
+		/// </summary>
+		public bool[][] SurfacePatchOnLeft { get; private set; }
+		public bool[] SurfaceElementOnLeft1 { get; private set; }
+		public bool[] SurfaceElementOnLeft2 { get; private set; }
+
+		/// <summary>
+		/// The twist data to use for picking at a location on a surface.
+		/// For geodesic puzzles, this is the closest geodesic (and which side of it we are on).
+		/// </summary>
+		private TwistData ClosestTwistDataForSurface( Vector3D location, out bool onLeft )
+		{
+			onLeft = true;
+			if( Config.Geodesic )
+				return ClosestGeodesic( location, out onLeft );
+			return ClosestTwistingCircles( location );
+		}
+
 		private void ClearSurfaceVars()
 		{
 			Dini = null;
 			SurfaceMeshVerts = null;
 			SurfacePatchCells = null;
 			SurfacePatchTwistData = null;
+			SurfacePatchOnLeft = null;
+			SurfaceElementOnLeft1 = null;
+			SurfaceElementOnLeft2 = null;
 			SurfacePoly = null;
 			SurfaceTextureCoords = null;
 			SurfaceElementIndices = null;
