@@ -409,6 +409,11 @@
 			double min = GeodesicOffsets.Last();
 			double slop = 0.05;
 
+			// Quick rejection. Every point of a cell is within half the margin (the tile circumradius) of its center.
+			double centerDist = Axis.SignedDistance( cell.Center );
+			if( centerDist > max + GeodesicMargin / 2 + slop || centerDist < min - GeodesicMargin / 2 - slop )
+				return false;
+
 			bool anyLeft = false, anyRight = false;
 			System.Func<Vector3D, bool> check = v =>
 			{

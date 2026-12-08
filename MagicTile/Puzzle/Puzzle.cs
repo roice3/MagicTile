@@ -1619,9 +1619,8 @@
 			};
 
 			// For looking up twist data by center.
-			NearTree centers = new NearTree( Metric.Hyperbolic );
-			foreach( TwistData td in all )
-				centers.InsertObject( new NearTreeObject() { ID = td, Location = td.Center } );
+			// NOTE: This used to be a hyperbolic NearTree, but that was the slowest part of setting up twisting.
+			GeodesicCenterLookup centers = new GeodesicCenterLookup( all );
 
 			// Link each corner to its neighbors along the geodesic, in both directions.
 			// (We need both, since neighboring corners might each be oriented toward the other.)
@@ -1749,15 +1748,62 @@
 		/// <summary>
 		/// Look up geodesic twist data by its center.
 		/// </summary>
-		private static TwistData FindGeodesicTwistData( NearTree centers, Vector3D center )
+		private static TwistData FindGeodesicTwistData( GeodesicCenterLookup centers, Vector3D center )
 		{
-			if( center.Abs() >= 1 )
-				return null;
+			return centers.Find( center );
+		}
 
-			NearTreeObject found;
-			if( !centers.FindNearestNeighbor( out found, center, 1e-6 ) )
+		/// <summary>
+		/// A simple spatial hash for finding twist data by center (Euclidean tolerance, in the disk).
+		/// Points very close to the boundary are skipped, since Euclidean distances get too small out there to tell points apart.
+		/// That's fine for how we use this (linking twist data along geodesics), since the links we need are well inside the disk.
+		/// </summary>
+		private class GeodesicCenterLookup
+		{
+			private const double m_cellSize = 1e-4;
+			private const double m_tolerance = 1e-6;
+			private const double m_maxRadius = 0.999;
+			private Dictionary<long, List<TwistData>> m_buckets = new Dictionary<long, List<TwistData>>();
+
+			public GeodesicCenterLookup( IEnumerable<TwistData> all )
+			{
+				foreach( TwistData td in all )
+				{
+					if( td.Center.Abs() > m_maxRadius )
+						continue;
+
+					long key = Key( Index( td.Center.X ), Index( td.Center.Y ) );
+					List<TwistData> list;
+					if( !m_buckets.TryGetValue( key, out list ) )
+					{
+						list = new List<TwistData>();
+						m_buckets[key] = list;
+					}
+					list.Add( td );
+				}
+			}
+
+			private static long Index( double c ) { return (long)Math.Floor( c / m_cellSize ); }
+			private static long Key( long i, long j ) { return i * 1000003 + j; }
+
+			public TwistData Find( Vector3D p )
+			{
+				if( p.Abs() > m_maxRadius )
+					return null;
+
+				long i0 = Index( p.X ), j0 = Index( p.Y );
+				for( long i = i0 - 1; i <= i0 + 1; i++ )
+				for( long j = j0 - 1; j <= j0 + 1; j++ )
+				{
+					List<TwistData> list;
+					if( !m_buckets.TryGetValue( Key( i, j ), out list ) )
+						continue;
+					foreach( TwistData td in list )
+						if( td.Center.Compare( p, m_tolerance ) )
+							return td;
+				}
 				return null;
-			return (TwistData)found.ID;
+			}
 		}
 
 		/// <summary>
@@ -1834,27 +1880,21 @@
 			// Mark affected master cells and stickers.
 			// For spherical, we need to do this for all twist data (because we draw everything instead of using textures).
 			// For euclidean/hyperbolic, we only need to do this for the subset of twist data which will be used for state calcs.
-			foreach( IdentifiedTwistData collection in this.AllTwistData )
+			//
+			// We do this in two passes. Marking the stickers is the expensive part, and for euclidean/hyperbolic,
+			// we only need to keep around twist data for state calcs that touches masters (twist data that doesn't is
+			// dropped below), so we mark masters first, and only mark stickers for twist data we will keep.
+			// Each twist data's marking is independent, so we parallelize over all of them at once
+			// (there can be many collections with only a few twist data each).
+			TwistData[] toMark = this.AllTwistData.SelectMany( collection => isSpherical ?
+				collection.TwistDataForDrawing :
+				collection.TwistDataForStateCalcs ).ToArray();
+			Parallel.For( 0, toMark.Length, i =>
 			{
-				List<TwistData> collectionTwistData = isSpherical ? 
-					collection.TwistDataForDrawing : 
-					collection.TwistDataForStateCalcs;
-				Parallel.For( 0, collectionTwistData.Count, i =>
-				{
-					TwistData twistData = collectionTwistData[i];
-
-					// Mark all the affected master cells.
-					foreach( Cell master in MasterCells )
-						twistData.WillAffectMaster( master, isSpherical );
-
-					// Mark all the affected stickers.
-					// Again, for spherical, we have to do more than just the stateCalcCells.
-					IEnumerable<Cell> cells = isSpherical ? this.AllCells : m_stateCalcCells;
-					foreach( Cell cell in cells )
-					foreach( Sticker sticker in cell.Stickers )
-						twistData.WillAffectSticker( sticker, isSpherical );
-				} );
-			}
+				// Mark all the affected master cells.
+				foreach( Cell master in MasterCells )
+					toMark[i].WillAffectMaster( master, isSpherical );
+			} );
 
 			// Optimization.
 			// We only need to keep around twist data for state calcs that touches masters.  
@@ -1865,6 +1905,19 @@
 						td => td.AffectedMasterCells != null &&
 							  td.AffectedMasterCells.Count > 0 ).ToList();
 			}
+
+			toMark = this.AllTwistData.SelectMany( collection => isSpherical ?
+				collection.TwistDataForDrawing :
+				collection.TwistDataForStateCalcs ).ToArray();
+			Parallel.For( 0, toMark.Length, i =>
+			{
+				// Mark all the affected stickers.
+				// Again, for spherical, we have to do more than just the stateCalcCells.
+				IEnumerable<Cell> cells = isSpherical ? this.AllCells : m_stateCalcCells;
+				foreach( Cell cell in cells )
+				foreach( Sticker sticker in cell.Stickers )
+					toMark[i].WillAffectSticker( sticker, isSpherical );
+			} );
 
 			// Now build the near tree.
 			foreach( KeyValuePair<Vector3D, TwistData> keyValuePair in twistDataMap )
