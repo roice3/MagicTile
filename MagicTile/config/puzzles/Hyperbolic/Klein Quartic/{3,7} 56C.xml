@@ -275,6 +275,34 @@
             </VertexCentered>
          </SlicingCircles>
       </Puzzle>
+      <Puzzle>
+         <SlicingCircles>
+            <GeodesicFamily>P</GeodesicFamily>
+            <Geodesics>
+               <Distance>0.4:0:0:0</Distance>
+            </Geodesics>
+            <Thickness>0.01</Thickness>
+         </SlicingCircles>
+      </Puzzle>
+      <Puzzle>
+         <SlicingCircles>
+            <GeodesicFamily>P</GeodesicFamily>
+            <Geodesics>
+               <Distance>0.8:0:0:0</Distance>
+            </Geodesics>
+            <Thickness>0.01</Thickness>
+         </SlicingCircles>
+      </Puzzle>
+      <Puzzle>
+         <SlicingCircles>
+            <GeodesicFamily>P</GeodesicFamily>
+            <Geodesics>
+               <Distance>0.4:0:0:0</Distance>
+               <Distance>0.8:0:0:0</Distance>
+            </Geodesics>
+            <Thickness>0.01</Thickness>
+         </SlicingCircles>
+      </Puzzle>
    </Specific>
    <SurfaceConfig>
       <MeshFile>KleinQuartic_Tetrahedral.txt</MeshFile>
