@@ -726,12 +726,12 @@
 		[DataMember]
 		public IdentificationList Identifications { get; set; }
 
-		/// <summary>
-		/// A more susinct way to represent the identifications, in the format here:
-		/// https://www.math.auckland.ac.nz/~conder/OrientableRegularMaps101.txt
-		/// NOTE: If this is set, the Identifications variable should not be set.
-		/// </summary>
-		[DataMember]
+        /// <summary>
+        /// A more susinct way to represent the identifications, in the format here:
+        /// https://www.math.auckland.ac.nz/~conder/RegularOrientableMaps101.txt
+        /// NOTE: If this is set, the Identifications variable should not be set.
+        /// </summary>
+        [DataMember]
 		public string GroupRelations { get; set; }
 
 		/// <summary>
