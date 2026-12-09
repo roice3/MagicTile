@@ -147,6 +147,31 @@
 		public double GeodesicLength { get; set; }
 
 		/// <summary>
+		/// For geodesic twists, the largest spacing between twist data centers along a geodesic.
+		/// Every point of a lift is within half this of some twist data center on it.
+		/// </summary>
+		public double GeodesicSpacing { get; set; }
+
+		/// <summary>
+		/// For geodesic twists, the shortest translation along the geodesic that is a symmetry of the tiling.
+		/// A twist translates by this much.
+		/// </summary>
+		public double GeodesicTranslation { get; set; }
+
+		/// <summary>
+		/// For mirror-line geodesic twists, used while building.
+		/// Each twist data sits at the midpoint of one side of a characteristic triangle (a half-edge, face center to edge midpoint, or face center to vertex),
+		/// oriented away from the vertex or face center. Each such side lies on exactly one mirror line.
+		/// The side is identified logically by its type and the logical elements it touches.
+		/// </summary>
+		public GeodesicFamily GeodesicSideType { get; set; }
+		public double GeodesicSideLength { get; set; }
+		public Vector3D? GeodesicKeyEdgeMid { get; set; }
+		public Vector3D? GeodesicKeyVertex { get; set; }
+		public Vector3D? GeodesicKeyEdgeEnd { get; set; }
+		public Vector3D? GeodesicKeyEdgeMid2 { get; set; }
+
+		/// <summary>
 		/// For geodesic twists, a distance no sticker extends from its center (we use the tile diameter).
 		/// </summary>
 		public double GeodesicMargin { get; set; }

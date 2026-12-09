@@ -86,6 +86,15 @@
             <Thickness>0.025</Thickness>
          </SlicingCircles>
       </Puzzle>
+      <Puzzle>
+         <SlicingCircles>
+            <GeodesicFamily>P</GeodesicFamily>
+            <Geodesics>
+               <Distance>0.5:0:0:0</Distance>
+            </Geodesics>
+            <Thickness>0.025</Thickness>
+         </SlicingCircles>
+      </Puzzle>
    </Specific>
    <TileShrink>0.96</TileShrink>
 </PuzzleConfigClass>
