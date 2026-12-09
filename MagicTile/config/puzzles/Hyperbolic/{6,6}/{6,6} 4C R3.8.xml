@@ -208,16 +208,6 @@
       </Puzzle>
       <Puzzle>
          <SlicingCircles>
-            <GeodesicFamily>P</GeodesicFamily>
-            <Geodesics>
-               <Distance>0.5:0:0:0</Distance>
-               <Distance>0.8:0:0:0</Distance>
-            </Geodesics>
-            <Thickness>0.02</Thickness>
-         </SlicingCircles>
-      </Puzzle>
-      <Puzzle>
-         <SlicingCircles>
             <GeodesicFamily>Q</GeodesicFamily>
             <Geodesics>
                <Distance>0.5:0:0:0</Distance>
@@ -229,16 +219,6 @@
          <SlicingCircles>
             <GeodesicFamily>Q</GeodesicFamily>
             <Geodesics>
-               <Distance>0.8:0:0:0</Distance>
-            </Geodesics>
-            <Thickness>0.02</Thickness>
-         </SlicingCircles>
-      </Puzzle>
-      <Puzzle>
-         <SlicingCircles>
-            <GeodesicFamily>Q</GeodesicFamily>
-            <Geodesics>
-               <Distance>0.5:0:0:0</Distance>
                <Distance>0.8:0:0:0</Distance>
             </Geodesics>
             <Thickness>0.02</Thickness>
