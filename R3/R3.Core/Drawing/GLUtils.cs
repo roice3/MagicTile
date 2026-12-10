@@ -114,10 +114,14 @@
 			Segment seg = null;
 			if( c.IsLine )
 			{
-				// It will go through the origin.
-				Vector3D p = c.P1;
-				p.Normalize();
-				seg = Segment.Line( p, -p );
+				// We can't assume the line goes through the origin.
+				// Circle.Transform turns a circle into a line when one of its 3 sample points maps near infinity,
+				// and then P1/P2 can be anywhere on the line (even near the origin, making a normalized P1 meaningless).
+				// Hypercycles can also legitimately be lines that miss the origin.
+				Vector3D p1, p2;
+				if( 2 != Euclidean2D.IntersectionLineCircle( c.P1, c.P2, new Circle(), out p1, out p2 ) )
+					return;
+				seg = Segment.Line( p1, p2 );
 			}
 			else
 			{

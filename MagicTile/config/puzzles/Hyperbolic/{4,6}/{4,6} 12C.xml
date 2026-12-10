@@ -157,7 +157,18 @@
       <Puzzle>
          <SlicingCircles>
             <Geodesics>
-               <Distance>0.5:0:0:0</Distance>
+               <Distance>0.25:0:0:0</Distance>
+            </Geodesics>
+            <Thickness>0.02</Thickness>
+         </SlicingCircles>
+      </Puzzle>
+      <!-- Like G0.5, but with the offset just under the distance from a face center to the Petrie geodesics cutting its corners,
+           atanh( tanh(Q-side) * cos(pi/p) ) = atanh( 1/sqrt(6) ) ~= 0.491854 * P-side, so the four inner cuts of each face (nearly) meet at its center.
+           G0.5 overshoots slightly (center slivers). The exact value creates tangencies that confuse the slicer, so we stay just under. -->
+      <Puzzle>
+         <SlicingCircles>
+            <Geodesics>
+               <Distance>0.4913:0:0:0</Distance>
             </Geodesics>
             <Thickness>0.02</Thickness>
          </SlicingCircles>
